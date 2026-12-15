@@ -21,23 +21,34 @@ const CATEGORIES = [
 const DEFAULT_CATEGORIES = new Set(CATEGORIES.filter((c) => c !== "Other"));
 
 // Discrete buckets keep the legend readable; index 0 = lowest.
+// Ratings a team can be ranked by: FTCScout's OPR, and EPA from the
+// ftcscout.mmathijs.nl mirror. Each is { tot, auto, dc, eg: { v, r }, count }.
+const RATINGS = {
+  epa: { label: "EPA", of: (t) => t.epa },
+  opr: { label: "OPR", of: (t) => t.stats },
+};
+
+function rankBucket(rank, ranked) {
+  if (!rank || !ranked) return -1;
+  const p = rank / ranked;
+  if (p <= 0.01) return 5;
+  if (p <= 0.05) return 4;
+  if (p <= 0.1) return 3;
+  if (p <= 0.25) return 2;
+  if (p <= 0.5) return 1;
+  return 0;
+}
+const rankMode = (key) => ({
+  title: `Season ${RATINGS[key].label}, world rank`,
+  buckets: ["Bottom 50%", "Top 50%", "Top 25%", "Top 10%", "Top 5%", "Top 1%"],
+  none: "No matches yet",
+  bucket: (team, ctx) => rankBucket(RATINGS[key].of(team)?.tot?.r, ctx.ranked[key]),
+});
+
+// Discrete buckets keep the legend readable; index 0 = lowest.
 const COLOR_MODES = {
-  opr: {
-    title: "Season OPR, world rank",
-    buckets: ["Bottom 50%", "Top 50%", "Top 25%", "Top 10%", "Top 5%", "Top 1%"],
-    none: "No matches yet",
-    bucket(team, ctx) {
-      const rank = team.stats?.tot?.r;
-      if (!rank || !ctx.ranked) return -1;
-      const p = rank / ctx.ranked;
-      if (p <= 0.01) return 5;
-      if (p <= 0.05) return 4;
-      if (p <= 0.1) return 3;
-      if (p <= 0.25) return 2;
-      if (p <= 0.5) return 1;
-      return 0;
-    },
-  },
+  epa: rankMode("epa"),
+  opr: rankMode("opr"),
   rookie: {
     title: "Team experience",
     buckets: ["10+ seasons", "6–9 seasons", "3–5 seasons", "2 seasons", "", "Rookie"],
@@ -74,6 +85,11 @@ const dateRange = (e) => {
   return `${a} – ${new Date(`${e.end}T00:00:00Z`).toLocaleDateString(undefined, opts)}`;
 };
 const seasonLabel = (s) => `${s}–${String(s + 1).slice(-2)}`;
+// The rating lists and rank badges use: the one teams are colored by, else
+// EPA when the season has it.
+const metric = () =>
+  state.filters.colorBy in RATINGS ? state.filters.colorBy : state.ctx.ranked.epa ? "epa" : "opr";
+const rating = (t, m = metric()) => RATINGS[m].of(t);
 
 const state = {
   season: null,
@@ -88,12 +104,13 @@ const state = {
     showTeams: true,
     showEvents: true,
     onlyStats: false,
-    colorBy: "opr",
+    colorBy: "epa", // falls back to OPR for seasons without EPA
     statuses: new Set(STATUSES.map(([s]) => s)),
     categories: new Set(DEFAULT_CATEGORIES),
   },
   selected: null, // { kind: "team" | "event", id }
-  ctx: { ranked: 0, season: 0 },
+  ctx: { ranked: { epa: 0, opr: 0 }, season: 0 },
+  feeders: new Map(), // event code -> events whose teams advance to it
 };
 
 // ---------------------------------------------------------------------------
@@ -118,7 +135,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 let palette = null;
 let paletteVersion = 0;
 const colors = () =>
-  (palette ??= { none: css("--t-none"), accent: css("--accent"), buckets: [0, 1, 2, 3, 4, 5].map((i) => css(`--t${i}`)) });
+  (palette ??= { none: css("--t-none"), accent: css("--accent"), ink: css("--ink"), buckets: [0, 1, 2, 3, 4, 5].map((i) => css(`--t${i}`)) });
 const colorFor = (bucket) => (bucket < 0 ? colors().none : colors().buckets[bucket]);
 dark.addEventListener?.("change", () => {
   palette = null;
@@ -199,7 +216,22 @@ async function loadSeason(season) {
   state.teamsByNumber = new Map(data.teams.map((t) => [t.number, t]));
   state.cities = buildCityIndex(data);
   state.eventsByCode = new Map(data.events.map((e) => [e.code, e]));
-  state.ctx = { ranked: data.teams.filter((t) => t.stats?.tot?.r).length, season };
+  state.ctx = {
+    ranked: {
+      epa: data.teams.filter((t) => t.epa?.tot?.r).length,
+      opr: data.teams.filter((t) => t.stats?.tot?.r).length,
+    },
+    season,
+  };
+  state.feeders = new Map();
+  for (const e of data.events) {
+    if (!e.advancesTo) continue;
+    if (!state.feeders.has(e.advancesTo)) state.feeders.set(e.advancesTo, []);
+    state.feeders.get(e.advancesTo).push(e);
+  }
+  // A season without EPA can't be colored by it.
+  if (state.filters.colorBy === "epa" && !state.ctx.ranked.epa) setColorBy("opr");
+  $("color-by").querySelector('[data-color="epa"]').disabled = !state.ctx.ranked.epa;
   populateLocations();
   buildMarkers();
   renderAll();
@@ -232,8 +264,11 @@ function buildMarkers() {
 }
 
 function teamTooltip(t) {
-  const opr = t.stats?.tot ? ` · OPR ${fmt(t.stats.tot.v)} (#${t.stats.tot.r})` : "";
-  return `<strong>${t.number}</strong> ${esc(t.name ?? "")}<br><span style="opacity:.75">${esc(place(t))}${opr}</span>`;
+  const ratings = Object.entries(RATINGS)
+    .filter(([, r]) => r.of(t)?.tot)
+    .map(([, r]) => ` · ${r.label} ${fmt(r.of(t).tot.v)} (#${r.of(t).tot.r})`)
+    .join("");
+  return `<strong>${t.number}</strong> ${esc(t.name ?? "")}<br><span style="opacity:.75">${esc(place(t))}${ratings}</span>`;
 }
 function eventTooltip(e) {
   return `<strong>${esc(e.name)}</strong><br><span style="opacity:.75">${esc(e.category)} · ${esc(dateRange(e))}</span>`;
@@ -242,7 +277,7 @@ function eventTooltip(e) {
 const matchesPlace = (o, f) => (!f.country || o.country === f.country) && (!f.state || o.state === f.state);
 
 function teamVisible(t, f = state.filters) {
-  return f.showTeams && t.loc && matchesPlace(t, f) && (!f.onlyStats || (t.stats?.count ?? 0) > 0);
+  return f.showTeams && t.loc && matchesPlace(t, f) && (!f.onlyStats || (t.stats?.count || t.epa?.count || 0) > 0);
 }
 function eventVisible(e, f = state.filters) {
   return (
@@ -379,16 +414,17 @@ function renderSummary(teamCount, eventCount) {
     <span><strong>${eventCount.toLocaleString()}</strong> events</span><span class="sep"></span>
     <span class="where">${esc(where)} · ${seasonLabel(state.season)}</span>`;
 
+  const m = metric();
   const top = state.data.teams
-    .filter((t) => teamVisible(t) && t.stats?.tot)
-    .sort((a, b) => a.stats.tot.r - b.stats.tot.r)
+    .filter((t) => teamVisible(t) && rating(t, m)?.tot)
+    .sort((a, b) => rating(a, m).tot.r - rating(b, m).tot.r)
     .slice(0, 5);
   $("summary").innerHTML = top.length
-    ? `<h3>Top teams ${f.country ? "here" : "worldwide"} by OPR</h3>
+    ? `<h3>Top teams ${f.country ? "here" : "worldwide"} by ${RATINGS[m].label}</h3>
        <ul class="list">${top
          .map(
            (t) =>
-             `<li data-team="${t.number}"><span class="main"><span>${esc(t.name ?? `Team ${t.number}`)}</span><span class="meta">${t.number} · ${esc(place(t))}</span></span><span class="num">${fmt(t.stats.tot.v)}</span></li>`,
+             `<li data-team="${t.number}"><span class="main"><span>${esc(t.name ?? `Team ${t.number}`)}</span><span class="meta">${t.number} · ${esc(place(t))}</span></span><span class="num">${fmt(rating(t, m).tot.v)}</span></li>`,
          )
          .join("")}</ul>`
     : "";
@@ -407,12 +443,25 @@ function renderLinks() {
       const ev = state.eventsByCode.get(code);
       if (ev?.loc) L.polyline([team.loc, ev.loc], { renderer, color, weight: 2, opacity: 0.8, dashArray: "4 6", interactive: false }).addTo(linkLayer);
     }
-  } else {
+  } else if (sel.kind === "event") {
     const ev = state.eventsByCode.get(sel.id);
     if (!ev?.loc) return;
+    // Teams that advanced from the event get solid lines.
+    const advanced = new Set(ev.advanced ?? []);
     for (const n of ev.teams ?? []) {
       const t = state.teamsByNumber.get(n);
-      if (t?.loc) L.polyline([ev.loc, t.loc], { renderer, color, weight: 1.5, opacity: 0.6, dashArray: "3 6", interactive: false }).addTo(linkLayer);
+      if (!t?.loc) continue;
+      const style = advanced.has(n)
+        ? { weight: 2.5, opacity: 0.95 }
+        : { weight: 1.5, opacity: advanced.size ? 0.35 : 0.6, dashArray: "3 6" };
+      L.polyline([ev.loc, t.loc], { renderer, color, interactive: false, ...style }).addTo(linkLayer);
+    }
+    // The event this one advances teams to, and the events that feed it.
+    const ink = colors().ink;
+    const next = state.eventsByCode.get(ev.advancesTo);
+    const flows = [...(next?.loc ? [[ev.loc, next.loc]] : []), ...(state.feeders.get(ev.code) ?? []).filter((f) => f.loc).map((f) => [f.loc, ev.loc])];
+    for (const [a, b] of flows) {
+      L.polyline([a, b], { renderer, color: ink, weight: 3, opacity: 0.7, dashArray: "10 6", interactive: false }).addTo(linkLayer);
     }
   }
 }
@@ -484,7 +533,8 @@ function detailsPadding() {
   return [L.point(40, 90), L.point(Math.max(40, mapBox.right - box.left + 24), 40)];
 }
 
-function renderDetails() {
+// `refresh` re-renders the open card in place (keeping its scroll position).
+function renderDetails({ refresh = false } = {}) {
   const el = $("details");
   const sel = state.selected;
   if (!sel) {
@@ -496,6 +546,7 @@ function renderDetails() {
   const item = lookup(sel.kind, sel.id);
   el.innerHTML = sel.kind === "team" ? teamDetails(item) : sel.kind === "event" ? eventDetails(item) : cityDetails(item);
   el.querySelector(".close")?.addEventListener("click", () => select(null));
+  if (refresh) return;
   el.scrollTop = 0;
   if (matchMedia("(max-width: 720px)").matches) setSidebarOpen(false);
 }
@@ -506,24 +557,46 @@ function notFound(what) {
   return `<div class="head"><div><h2>${what} not found</h2><span class="sub">It isn't in the ${seasonLabel(state.season)} data.</span></div>${CLOSE_BTN}</div>`;
 }
 
-function eventRow(e) {
+// `note` adds a line about the event's role for a team (e.g. "Advanced").
+function eventRow(e, note = "") {
   const meta = `${esc(e.start ? dateRange(e) : "Date TBA")} · ${esc(statusLabel(e.status))}`;
-  return `<li data-event="${esc(e.code)}"><i class="diamond ${e.status}"></i><span class="main"><span>${esc(e.name)}</span><span class="meta ${e.status}">${meta}</span></span></li>`;
+  return `<li data-event="${esc(e.code)}"><i class="diamond ${e.status}"></i><span class="main"><span>${esc(e.name)}</span><span class="meta ${e.status}">${meta}</span>${note}</span></li>`;
 }
 
-function rankBadge(t) {
-  const r = t.stats?.tot?.r;
+const eventName = (code) => state.eventsByCode.get(code)?.name ?? code;
+const advancedTag = (text = "Advanced") => `<span class="adv-tag">${esc(text)}</span>`;
+
+function rankBadge(t, m = metric()) {
+  const r = rating(t, m)?.tot?.r;
   if (!r) return `<div class="rank-badge none"><i class="dot" style="background:${colorFor(-1)}"></i>No matches played yet this season</div>`;
-  const bucket = COLOR_MODES.opr.bucket(t, state.ctx);
-  const label = bucket >= 1 ? `<strong>${esc(COLOR_MODES.opr.buckets[bucket])} worldwide</strong> · ` : "";
-  return `<div class="rank-badge"><i class="dot" style="background:${colorFor(bucket)}"></i><span>${label}rank #${r.toLocaleString()} of ${state.ctx.ranked.toLocaleString()} by OPR</span></div>`;
+  const bucket = COLOR_MODES[m].bucket(t, state.ctx);
+  const label = bucket >= 1 ? `<strong>${esc(COLOR_MODES[m].buckets[bucket])} worldwide</strong> · ` : "";
+  return `<div class="rank-badge"><i class="dot" style="background:${colorFor(bucket)}"></i><span>${label}rank #${r.toLocaleString()} of ${state.ctx.ranked[m].toLocaleString()} by ${RATINGS[m].label}</span></div>`;
+}
+
+const statBox = (label, st, cls = "") =>
+  `<div class="stat ${cls}"><span class="l">${label}</span><span class="v">${fmt(st?.v)}</span><span class="r">${st?.r ? `#${st.r.toLocaleString()}` : "–"}</span></div>`;
+
+// One row of Total / Auto / Teleop / Endgame per rating the team has; the
+// primary rating first.
+function statGrids(t) {
+  const m = metric();
+  return [m, ...Object.keys(RATINGS).filter((k) => k !== m)]
+    .filter((k) => rating(t, k)?.tot)
+    .map((k, i) => {
+      const s = rating(t, k);
+      const label = RATINGS[k].label;
+      // Components a rating doesn't break out (EPA has no endgame in some
+      // seasons) are left out; with three boxes the total spans the row.
+      const parts = [["Auto", s.auto], ["Teleop", s.dc], ["Endgame", s.eg]].filter(([, st]) => st);
+      const total = statBox(`Total ${label}`, s.tot, parts.length === 2 ? "wide" : "");
+      return `<div class="stat-grid${i ? " compact" : ""}">${total}${parts.map(([l, st]) => statBox(l, st)).join("")}</div>`;
+    })
+    .join("");
 }
 
 function teamDetails(t) {
   if (!t) return notFound("Team");
-  const s = t.stats;
-  const statBox = (label, st) =>
-    `<div class="stat"><span class="l">${label}</span><span class="v">${fmt(st?.v)}</span><span class="r">${st?.r ? `#${st.r.toLocaleString()}` : "–"}</span></div>`;
   const events = (t.events ?? [])
     .map((c) => state.eventsByCode.get(c))
     .filter(Boolean)
@@ -534,6 +607,9 @@ function teamDetails(t) {
     t.school && `<dt>Organization</dt><dd>${esc(t.school)}</dd>`,
     t.robotName && `<dt>Robot</dt><dd>${esc(t.robotName)}</dd>`,
   ].filter(Boolean);
+  const advancedFrom = events.filter((e) => e.advanced?.includes(t.number));
+  const target = (e) => e.advancesToLabel ?? (e.advancesTo ? eventName(e.advancesTo) : null);
+  const note = (e) => (e.advanced?.includes(t.number) ? advancedTag(target(e) ? `Advanced to ${target(e)}` : "Advanced") : "");
   return `
     <div class="head">
       <div>
@@ -544,30 +620,48 @@ function teamDetails(t) {
       ${CLOSE_BTN}
     </div>
     ${rankBadge(t)}
-    ${s?.tot ? `<div class="stat-grid">${statBox("Total OPR", s.tot)}${statBox("Auto", s.auto)}${statBox("Teleop", s.dc)}${statBox("Endgame", s.eg)}</div>` : ""}
+    ${statGrids(t)}
+    ${
+      advancedFrom.length
+        ? `<div class="rank-badge adv"><span><strong>Advanced ${advancedFrom.length === 1 ? "once" : `${advancedFrom.length} times`}</strong> · to ${esc(
+            [...new Set(advancedFrom.map((e) => target(e) ?? "the next level"))].join(", "),
+          )}</span></div>`
+        : ""
+    }
     ${extra.length ? `<dl class="kv">${extra.join("")}</dl>` : ""}
     <h3>This season's events</h3>
-    ${events.length ? `<ul class="list">${events.map(eventRow).join("")}</ul>` : `<p class="sub" style="margin:0">No events found yet.</p>`}
+    ${events.length ? `<ul class="list">${events.map((e) => eventRow(e, note(e))).join("")}</ul>` : `<p class="sub" style="margin:0">No events found yet.</p>`}
     <div class="actions">
       <a class="btn primary" href="https://ftcscout.org/teams/${t.number}?season=${season}" target="_blank" rel="noopener">Open in FTCScout ↗</a>
+      <a class="btn outline" href="https://ftcscout.mmathijs.nl/teams/${t.number}?season=${season}" target="_blank" rel="noopener">EPA ↗</a>
       <a class="btn outline" href="https://ftc-events.firstinspires.org/${season}/team/${t.number}" target="_blank" rel="noopener">FTC Events ↗</a>
       ${safeUrl(t.website) ? `<a class="btn link" href="${esc(safeUrl(t.website))}" target="_blank" rel="noopener">Team website ↗</a>` : ""}
     </div>`;
 }
 
-function teamRow(t) {
-  const meta = `${t.number}${t.stats?.tot ? ` · rank #${t.stats.tot.r.toLocaleString()}` : ""}`;
-  return `<li data-team="${t.number}"><i class="dot" style="background:${colorFor(COLOR_MODES.opr.bucket(t, state.ctx))}"></i><span class="main"><span>${esc(t.name ?? `Team ${t.number}`)}</span><span class="meta">${meta}</span></span><span class="num">${t.stats?.tot ? fmt(t.stats.tot.v) : ""}</span></li>`;
+function teamRow(t, note = "") {
+  const m = metric();
+  const r = rating(t, m)?.tot;
+  const meta = `${t.number}${r ? ` · ${RATINGS[m].label} rank #${r.r.toLocaleString()}` : ""}`;
+  return `<li data-team="${t.number}"><i class="dot" style="background:${colorFor(COLOR_MODES[m].bucket(t, state.ctx))}"></i><span class="main"><span>${esc(t.name ?? `Team ${t.number}`)}</span><span class="meta">${meta}</span>${note}</span><span class="num">${r ? fmt(r.v) : ""}</span></li>`;
 }
 
-const byRank = (a, b) => (a.stats?.tot?.r ?? Infinity) - (b.stats?.tot?.r ?? Infinity) || a.number - b.number;
+const byRank = (a, b) => {
+  const m = metric();
+  return (rating(a, m)?.tot?.r ?? Infinity) - (rating(b, m)?.tot?.r ?? Infinity) || a.number - b.number;
+};
+
+function average(teams) {
+  const m = metric();
+  const vals = teams.map((t) => rating(t, m)?.tot?.v).filter((v) => typeof v === "number");
+  return vals.length ? { v: vals.reduce((a, b) => a + b, 0) / vals.length, n: vals.length, label: RATINGS[m].label } : null;
+}
 
 function cityDetails(c) {
   if (!c) return notFound("City");
   const teams = [...c.teams].sort(byRank);
   const events = [...c.events].sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
-  const oprs = teams.map((t) => t.stats?.tot?.v).filter((v) => typeof v === "number");
-  const avg = oprs.length ? oprs.reduce((a, b) => a + b, 0) / oprs.length : null;
+  const avg = average(teams);
   const n = (k, word) => `${k.toLocaleString()} ${word}${k === 1 ? "" : "s"}`;
   return `
     <div class="head">
@@ -579,20 +673,45 @@ function cityDetails(c) {
       ${CLOSE_BTN}
     </div>
     <div class="rank-badge none"><span><strong>${n(teams.length, "team")} · ${n(events.length, "event")}</strong>${
-      avg !== null ? ` · average OPR ${fmt(avg)}` : ""
+      avg ? ` · average ${avg.label} ${fmt(avg.v)}` : ""
     }</span></div>
     <h3>Teams (${teams.length})</h3>
-    ${teams.length ? `<ul class="list scroll">${teams.map(teamRow).join("")}</ul>` : `<p class="sub" style="margin:0">No teams here this season.</p>`}
-    ${events.length ? `<h3>Events (${events.length})</h3><ul class="list">${events.map(eventRow).join("")}</ul>` : ""}`;
+    ${teams.length ? `<ul class="list scroll">${teams.map((t) => teamRow(t)).join("")}</ul>` : `<p class="sub" style="margin:0">No teams here this season.</p>`}
+    ${events.length ? `<h3>Events (${events.length})</h3><ul class="list">${events.map((e) => eventRow(e)).join("")}</ul>` : ""}`;
+}
+
+// Where teams go from this event, and which events send teams here.
+function advancementSection(e) {
+  const parts = [];
+  if (e.advancesTo || e.slots) {
+    const next = state.eventsByCode.get(e.advancesTo);
+    const where = next
+      ? `<a href="#" data-event="${esc(next.code)}">${esc(e.advancesToLabel ?? next.name)}</a>`
+      : esc(e.advancesToLabel ?? e.advancesTo ?? "the next level");
+    const slots = e.slots ? `${e.slots} slot${e.slots === 1 ? "" : "s"}` : "Teams";
+    const done = e.advanced?.length ? ` · ${e.advanced.length} advanced` : e.status === "completed" ? "" : " · not decided yet";
+    parts.push(`<div class="rank-badge adv"><span><strong>${slots}</strong> advance to ${where}${done}</span></div>`);
+  }
+  const feeders = (state.feeders.get(e.code) ?? []).sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
+  if (feeders.length) {
+    const arrivals = new Set(feeders.flatMap((f) => f.advanced ?? []));
+    parts.push(`<h3>Teams advance here from (${feeders.length} event${feeders.length === 1 ? "" : "s"})</h3>
+      <ul class="list scroll">${feeders
+        .map((f) => eventRow(f, f.advanced?.length ? advancedTag(`${f.advanced.length} advanced`) : f.slots ? advancedTag(`${f.slots} slots`) : ""))
+        .join("")}</ul>
+      ${arrivals.size ? `<p class="sub" style="margin:0">${arrivals.size.toLocaleString()} teams have advanced here so far.</p>` : ""}`);
+  }
+  return parts.join("");
 }
 
 function eventDetails(e) {
   if (!e) return notFound("Event");
+  const order = new Map((e.advanced ?? []).map((n, i) => [n, i]));
+  // Teams that advanced first, in advancement order; then by rating.
   const teams = (e.teams ?? [])
     .map((n) => state.teamsByNumber.get(n) ?? { number: n })
-    .sort(byRank);
-  const oprs = teams.map((t) => t.stats?.tot?.v).filter((v) => typeof v === "number");
-  const avg = oprs.length ? oprs.reduce((a, b) => a + b, 0) / oprs.length : null;
+    .sort((a, b) => (order.get(a.number) ?? Infinity) - (order.get(b.number) ?? Infinity) || byRank(a, b));
+  const avg = average(teams);
   const season = state.season;
   const location = [e.address, place(e)].filter(Boolean).join(", ") || (e.remote ? "Remote" : "TBA");
   return `
@@ -605,8 +724,9 @@ function eventDetails(e) {
       ${CLOSE_BTN}
     </div>
     <div class="rank-badge none"><i class="diamond ${e.status}"></i><span><strong>${esc(statusLabel(e.status))}</strong>${
-      avg !== null ? ` · field average OPR ${fmt(avg)} (${oprs.length} teams with stats)` : ""
+      avg ? ` · field average ${avg.label} ${fmt(avg.v)} (${avg.n} teams rated)` : ""
     }</span></div>
+    ${advancementSection(e)}
     <dl class="kv">
       ${e.venue ? `<dt>Venue</dt><dd>${esc(e.venue)}</dd>` : ""}
       <dt>Location</dt><dd>${esc(location)}</dd>
@@ -616,7 +736,7 @@ function eventDetails(e) {
     <h3>Teams (${teams.length})</h3>
     ${
       teams.length
-        ? `<ul class="list scroll">${teams.map(teamRow).join("")}</ul>`
+        ? `<ul class="list scroll">${teams.map((t) => teamRow(t, order.has(t.number) ? advancedTag() : "")).join("")}</ul>`
         : `<p class="sub" style="margin:0">Team list not published yet.</p>`
     }
     <div class="actions">
@@ -646,6 +766,7 @@ for (const id of ["sidebar", "details"]) {
   $(id).addEventListener("click", (ev) => {
     const row = ev.target.closest("[data-team], [data-event]");
     if (!row) return;
+    ev.preventDefault();
     if (row.dataset.team) select("team", Number(row.dataset.team), { fly: true });
     else select("event", row.dataset.event, { fly: true });
   });
@@ -726,10 +847,10 @@ function setupFilters() {
   });
   $("color-by").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-color]");
-    if (!btn) return;
-    f.colorBy = btn.dataset.color;
-    for (const b of $("color-by").querySelectorAll("[data-color]")) b.setAttribute("aria-pressed", String(b === btn));
+    if (!btn || btn.disabled) return;
+    setColorBy(btn.dataset.color);
     renderAll({ teams: false, events: false });
+    renderDetails({ refresh: true }); // lists and badges follow the chosen rating
   });
 
   $("status-filters").innerHTML = STATUSES.map(
@@ -778,6 +899,11 @@ function setupFilters() {
       input.focus();
     }
   });
+}
+
+function setColorBy(key) {
+  state.filters.colorBy = key;
+  for (const b of $("color-by").querySelectorAll("[data-color]")) b.setAttribute("aria-pressed", String(b.dataset.color === key));
 }
 
 function setSidebarOpen(open) {
@@ -912,7 +1038,7 @@ async function main() {
   $("season").innerHTML = seasons.map((s) => `<option value="${s}">${seasonLabel(s)}</option>`).join("");
   // Default to the newest season that has match stats, so a season that has
   // only just kicked off doesn't open as a map of empty markers.
-  const withStats = seasons.find((s) => manifest.withStats?.[s] > 0);
+  const withStats = seasons.find((s) => manifest.withStats?.[s] > 0 || manifest.withEpa?.[s] > 0);
   const season = seasons.includes(initial.season) ? initial.season : (withStats ?? seasons[0]);
   $("season").value = season;
   state.filters.country = initial.country;

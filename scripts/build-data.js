@@ -15,10 +15,15 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import * as scout from "../lib/ftcscout.js";
 import * as official from "../lib/ftcevents.js";
+import { fetchEpa } from "../lib/epa.js";
 import { Geocoder, placeKey, spread } from "../lib/geocode.js";
 import { activeTeams, attendanceFromEvents, mergeEvents, mergeTeams } from "../lib/merge.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Bump when the dataset gains fields, so finished seasons are rebuilt once to
+// get them. 2: EPA and advancement.
+const DATA_VERSION = 2;
 
 // FTC seasons are named by their starting year and kick off in September.
 export function currentSeason(now = new Date()) {
@@ -31,6 +36,8 @@ const { values: args } = parseArgs({
     "geocode-limit": { type: "string" },
     // Don't rebuild a season that is over and already published with stats.
     "skip-if-final": { type: "boolean", default: false },
+    // Leave out EPA and advancement (from ftcscout.mmathijs.nl).
+    "no-epa": { type: "boolean", default: false },
     out: { type: "string", default: join(root, "public", "data") },
   },
 });
@@ -63,6 +70,7 @@ const previous = readJson(join(args.out, `${season}.json`));
 if (
   args["skip-if-final"] &&
   previous?.complete &&
+  previous.version >= DATA_VERSION &&
   previous.events?.length &&
   previous.events.every((e) => e.status === "completed")
 ) {
@@ -146,6 +154,46 @@ if (carriedRosters || carriedTeams || !scoutEvents) {
 }
 if (failedTeams.size) log(`FTCScout couldn't return ${failedTeams.size} of ${numbers.length} teams.`);
 
+// EPA ratings and advancement, from the FTCScout mirror that computes them.
+let epaComplete = false;
+if (!args["no-epa"] && events.length) {
+  const codes = events.map((e) => e.code);
+  log(`EPA: fetching ${codes.length} events…`);
+  const epa = await attempt("EPA", () =>
+    fetchEpa(season, codes, { onProgress: (d, t) => (d % 500 === 0 || d === t) && log(`  ${d}/${t} events`) }),
+  );
+  const previousEvents = new Map((previous?.events ?? []).map((e) => [e.code, e]));
+  const failedCodes = new Set(epa ? epa.failed : codes);
+  for (const ev of events) {
+    const got = epa?.events.get(ev.code);
+    const prev = failedCodes.has(ev.code) ? previousEvents.get(ev.code) : null;
+    const src = got ?? prev ?? {};
+    if (src.advancesToLabel) ev.advancesTo = src.advancesToLabel; // re-resolved below
+    else if (src.advancesTo) ev.advancesTo = src.advancesTo;
+    if (src.slots) ev.slots = src.slots;
+    if (src.advanced?.length) ev.advanced = src.advanced;
+  }
+  for (const team of merged) {
+    team.epa = epa?.teams.get(team.number) ?? (failedCodes.size ? previousTeams.get(team.number)?.epa : null) ?? null;
+  }
+  // Championships send teams to "FIRST Championship & Premier Events", a label
+  // rather than an event code. Keep it for display and point at the FIRST
+  // Championship itself (its main event, not a division).
+  const codesSet = new Set(codes);
+  const worlds = events
+    .filter((e) => e.category === "World Championship")
+    .sort((a, b) => a.code.length - b.code.length)[0]?.code;
+  for (const ev of events) {
+    if (!ev.advancesTo || codesSet.has(ev.advancesTo)) continue;
+    ev.advancesToLabel = ev.advancesTo;
+    if (/first championship/i.test(ev.advancesTo) && worlds) ev.advancesTo = worlds;
+    else delete ev.advancesTo;
+  }
+  epaComplete = Boolean(epa) && failedCodes.size === 0;
+  log(`EPA: ${merged.filter((t) => t.epa).length} teams rated, ${events.filter((e) => e.advanced).length} events with advancement` +
+    (failedCodes.size ? `; kept last run's data for ${failedCodes.size} events it couldn't return` : ""));
+}
+
 // Last season's teams (if that season was built first) tell us which
 // registrations are likely active early in this season.
 const lastSeasonPath = join(args.out, `${season - 1}.json`);
@@ -183,8 +231,9 @@ const dataset = {
   sources: { ftcscout: Boolean(scoutEvents), ftcEvents: Boolean(officialEvents || officialTeams) },
   teams,
   events,
-  // Every team that played has the data FTCScout has for it.
-  complete: missingTeams === 0 && Boolean(scoutEvents),
+  version: DATA_VERSION,
+  // Every team that played has the data FTCScout (and the EPA API) has for it.
+  complete: missingTeams === 0 && Boolean(scoutEvents) && (epaComplete || args["no-epa"]),
 };
 
 mkdirSync(args.out, { recursive: true });
@@ -204,6 +253,7 @@ writeFileSync(join(args.out, `${season}.json`), JSON.stringify(dataset));
 manifest.seasons = [...new Set([...manifest.seasons, season])].sort((a, b) => b - a);
 manifest.updated = { ...manifest.updated, [season]: dataset.generatedAt };
 manifest.withStats = { ...manifest.withStats, [season]: teams.filter((t) => t.stats?.tot).length };
+manifest.withEpa = { ...manifest.withEpa, [season]: teams.filter((t) => t.epa?.tot).length };
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 
 const mapped = teams.filter((t) => t.loc).length;

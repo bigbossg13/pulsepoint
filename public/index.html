@@ -11,10 +11,18 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
   <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="vendor/MarkerCluster.css">
+  <link rel="stylesheet" href="pulse-tokens.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <aside id="sidebar" class="sidebar" aria-label="Map controls">
+    <nav aria-label="Pulse apps">
+      <ul class="pulse-suite">
+        <li><a href="https://bigbossg13.github.io/pulsepoint/" aria-current="page">Map</a></li>
+        <li><a href="https://bigbossg13.github.io/pulsedash/">Pit display</a></li>
+        <li><a href="https://bigbossg13.github.io/PulsePit/">Resources</a></li>
+      </ul>
+    </nav>
     <div class="brand">
       <svg class="logo" width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M24.5 6.74A13 13 0 1 1 11.5 6.74" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M20.5 3 11 19h6.5l-2 11.5L25 14.5h-6.5z" fill="currentColor"/></svg>
       <div class="brand-text">
@@ -52,12 +60,13 @@
         </label>
       </div>
 
-      <section class="group">
+      <section class="group" aria-labelledby="teams-h">
         <div class="group-head">
-          <span>Color teams by</span>
-          <label class="check"><input type="checkbox" id="show-teams" checked> Show on map</label>
+          <h2 id="teams-h">Teams</h2>
+          <label class="check"><input type="checkbox" id="show-teams" role="switch" checked> Show on map</label>
         </div>
-        <div id="color-by" class="segmented" role="group" aria-label="Color teams by">
+        <p class="sub-label" id="color-by-l">Color by</p>
+        <div id="color-by" class="segmented" role="group" aria-labelledby="color-by-l">
           <button type="button" data-color="epa" aria-pressed="true" title="Expected Points Added, from ftcscout.mmathijs.nl">EPA</button>
           <button type="button" data-color="opr" aria-pressed="false" title="Offensive Power Rating, from FTCScout">OPR</button>
           <button type="button" data-color="rookie" aria-pressed="false">Experience</button>
@@ -66,13 +75,17 @@
         <label class="check"><input type="checkbox" id="only-stats"> Only teams that have played matches</label>
       </section>
 
-      <section class="group">
+      <section class="group" aria-labelledby="events-h">
         <div class="group-head">
-          <span>Events</span>
-          <label class="check"><input type="checkbox" id="show-events" checked> Show on map</label>
+          <h2 id="events-h">Events</h2>
+          <label class="check"><input type="checkbox" id="show-events" role="switch" checked> Show on map</label>
         </div>
         <div id="status-filters" class="chips" role="group" aria-label="Event status"></div>
-        <div id="category-filters" class="tags" role="group" aria-label="Event type"></div>
+        <div class="group-head">
+          <p class="sub-label" id="types-l">Event types</p>
+          <span class="links"><button type="button" id="types-all">All</button><button type="button" id="types-none">None</button></span>
+        </div>
+        <div id="category-filters" class="tags" role="group" aria-labelledby="types-l"></div>
       </section>
 
       <section id="summary" class="summary" aria-live="polite"></section>

@@ -62,7 +62,7 @@ const previous = readJson(join(args.out, `${season}.json`));
 
 if (
   args["skip-if-final"] &&
-  previous?.teams?.some((t) => t.stats?.tot) &&
+  previous?.complete &&
   previous.events?.length &&
   previous.events.every((e) => e.status === "completed")
 ) {
@@ -135,6 +135,9 @@ for (const team of merged) {
   }
   carriedTeams++;
 }
+// Teams FTCScout didn't return and the last run had no stats for either. A
+// season with any of these is rebuilt even when it's over.
+const missingTeams = [...failedTeams].filter((n) => !previousTeams.get(n)?.stats).length;
 if (!scoutEvents) {
   for (const ev of events) if (!ev.teams.length && previousRosters.get(ev.code)?.length) ev.teams = previousRosters.get(ev.code);
 }
@@ -180,6 +183,8 @@ const dataset = {
   sources: { ftcscout: Boolean(scoutEvents), ftcEvents: Boolean(officialEvents || officialTeams) },
   teams,
   events,
+  // Every team that played has the data FTCScout has for it.
+  complete: missingTeams === 0 && Boolean(scoutEvents),
 };
 
 mkdirSync(args.out, { recursive: true });

@@ -267,7 +267,7 @@ kbd {
 
 .segmented {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border-radius: 12px;
@@ -282,6 +282,7 @@ kbd {
   font-weight: 500;
 }
 .segmented button[aria-pressed="true"] { background: var(--sb-on); color: var(--sb-on-ink); font-weight: 600; }
+.segmented button:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip {
@@ -474,6 +475,25 @@ kbd {
   font-size: 14px;
 }
 .rank-badge.none { background: var(--ground); color: var(--muted); }
+/* Advancement: where an event sends its teams, or where a team went. */
+.rank-badge.adv { background: var(--accent-soft); color: var(--accent-soft-ink); }
+.rank-badge a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.adv-tag {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+/* A second rating, shown in one compact row under the primary one. */
+.stat-grid .stat.wide { grid-column: 1 / -1; }
+.stat-grid.compact { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.stat-grid.compact .stat.wide { grid-column: auto; }
+.stat-grid.compact .stat { padding: 8px 10px; }
+.stat-grid.compact .v { font-size: 15px; }
 .rank-badge .dot { width: 12px; height: 12px; box-shadow: 0 0 0 2px rgb(255 255 255 / 0.8); }
 .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .stat {
@@ -503,6 +523,7 @@ kbd {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0; /* inside a scrolling list, rows keep their height */
   min-height: 48px;
   padding: 6px 12px;
   border-radius: 12px;

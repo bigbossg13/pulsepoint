@@ -7,6 +7,13 @@ An interactive map of every *FIRST* Tech Challenge team and event, similar to
 | --- | --- |
 | [FTC Events API](https://ftc-events.firstinspires.org/services/API) (official) | Registered teams for the season, event venues and addresses, event types, dates and livestream links |
 | [FTCScout API](https://ftcscout.org/api) | Season OPR stats and world ranks (total, auto, teleop, endgame), event progress (live/finished) and which teams attend which events |
+| [ftcscout.mmathijs.nl API](https://ftcscout.mmathijs.nl/api) (FTCScout mirror) | Season EPA ratings and world ranks, and advancement: how many teams each event sends on, to which event, and which teams advanced |
+
+The EPA mirror runs on a small server and asks clients to send one request at
+a time (about one per second), fetch whole sets rather than single items, and
+identify themselves. The build fetches 50 events per request, with each
+event's teams and their EPA, so a season takes about 40 requests. Pass
+`--no-epa` to skip it.
 
 Neither API publishes coordinates, so teams are geocoded at the city level
 and events at their venue address, using OpenStreetMap
@@ -14,12 +21,13 @@ and events at their venue address, using OpenStreetMap
 
 ## Features
 
-- Team markers colored by season OPR world-rank percentile or by team experience. Clusters take the average color of their teams.
+- Team markers colored by season EPA or OPR world-rank percentile, or by team experience. Clusters take the average color of their teams.
 - Event markers (diamonds) for upcoming, live (pulsing) and completed events, with filters by event type.
 - Country and state/province filters that zoom the map to the selection.
 - Search by team number, team name, event name or event code.
-- Team panel: stats with world ranks, the team's events, and links to FTCScout / FTC Events. Dashed lines connect the team to its events on the map.
-- Event panel: venue, dates, livestream, the attending teams ranked by OPR, and the average OPR of the field. Lines connect the event to its teams.
+- Team panel: EPA and OPR with world ranks, the team's events (marked where it advanced, and to where), and links to FTCScout / FTC Events. Dashed lines connect the team to its events on the map.
+- Event panel: venue, dates, livestream, advancement (slots, where teams advance to, who advanced), the attending teams with advancing teams first, and the field's average rating. Lines connect the event to its teams (solid for teams that advanced) and to the event it feeds.
+- Championship panel: the events that send teams to it.
 - A season selector and shareable URLs (`#season=2025&team=12345`, `#event=USCAFFS`, `#country=USA&state=CA`).
 - Light and dark themes, and a mobile layout.
 
@@ -65,6 +73,7 @@ locations are looked up.
 ```
 lib/ftcscout.js      FTCScout GraphQL client
 lib/ftcevents.js     FTC Events API client (basic auth)
+lib/epa.js           EPA + advancement client (ftcscout.mmathijs.nl)
 lib/merge.js         merges both sources into one dataset
 lib/geocode.js       cached Nominatim geocoder
 scripts/build-data.js  builds public/data/<season>.json

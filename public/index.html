@@ -67,7 +67,8 @@
         </div>
         <p class="sub-label" id="color-by-l">Color by</p>
         <div id="color-by" class="segmented" role="group" aria-labelledby="color-by-l">
-          <button type="button" data-color="opr" aria-pressed="true">OPR rank</button>
+          <button type="button" data-color="epa" aria-pressed="true" title="Expected Points Added, from ftcscout.mmathijs.nl">EPA</button>
+          <button type="button" data-color="opr" aria-pressed="false" title="Offensive Power Rating, from FTCScout">OPR</button>
           <button type="button" data-color="rookie" aria-pressed="false">Experience</button>
           <button type="button" data-color="none" aria-pressed="false">Plain</button>
         </div>
@@ -90,7 +91,8 @@
       <section id="summary" class="summary" aria-live="polite"></section>
 
       <p class="credits">
-        Data from <a href="https://ftcscout.org" target="_blank" rel="noopener">FTCScout</a> and the
+        Data from <a href="https://ftcscout.org" target="_blank" rel="noopener">FTCScout</a>, EPA and advancement from
+        <a href="https://ftcscout.mmathijs.nl" target="_blank" rel="noopener">ftcscout.mmathijs.nl</a>, and the
         <a href="https://ftc-events.firstinspires.org/services/API" target="_blank" rel="noopener">FTC Events API</a>.
         Team locations are city-level.<span id="generated"></span>
       </p>

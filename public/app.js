@@ -111,6 +111,11 @@ const state = {
   selected: null, // { kind: "team" | "event", id }
   ctx: { ranked: { epa: 0, opr: 0 }, season: 0 },
   feeders: new Map(), // event code -> events whose teams advance to it
+  // Where advanced teams actually went: championships only say "FIRST
+  // Championship & Premier Events", so their teams are matched to the Worlds or
+  // Premier event they're registered for once those rosters are published.
+  wentTo: new Map(), // "fromCode|team" -> [top-level events]
+  arrivals: new Map(), // top-level event code -> Map(team -> event it advanced from)
 };
 
 // ---------------------------------------------------------------------------
@@ -229,6 +234,7 @@ async function loadSeason(season) {
     if (!state.feeders.has(e.advancesTo)) state.feeders.set(e.advancesTo, []);
     state.feeders.get(e.advancesTo).push(e);
   }
+  buildArrivals(data);
   // A season without EPA can't be colored by it.
   if (state.filters.colorBy === "epa" && !state.ctx.ranked.epa) setColorBy("opr");
   $("color-by").querySelector('[data-color="epa"]').disabled = !state.ctx.ranked.epa;
@@ -458,12 +464,68 @@ function renderLinks() {
     }
     // The event this one advances teams to, and the events that feed it.
     const ink = colors().ink;
+    // Where its advanced teams are registered, once known; else its target.
+    const went = [...new Set((ev.advanced ?? []).flatMap((n) => wentTo(ev, n)))];
     const next = state.eventsByCode.get(ev.advancesTo);
-    const flows = [...(next?.loc ? [[ev.loc, next.loc]] : []), ...(state.feeders.get(ev.code) ?? []).filter((f) => f.loc).map((f) => [f.loc, ev.loc])];
+    const targets = went.length ? went : next ? [next] : [];
+    const arrived = [...new Set(arrivalsAt(ev).values())];
+    const sources = arrived.length ? arrived : (state.feeders.get(ev.code) ?? []);
+    const flows = [
+      ...targets.filter((t) => t.loc).map((t) => [ev.loc, t.loc]),
+      ...sources.filter((f) => f.loc).map((f) => [f.loc, ev.loc]),
+    ];
     for (const [a, b] of flows) {
       L.polyline([a, b], { renderer, color: ink, weight: 3, opacity: 0.7, dashArray: "10 6", interactive: false }).addTo(linkLayer);
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Advancement: where advanced teams went
+
+// Worlds' main listing is named "… - Finals Division"; as a destination it's
+// just the FIRST World Championship.
+const shortName = (e) => e.name.replace(/\s*-\s*Finals Division$/i, "");
+// Division events count as their parent event.
+const topEvent = (e) => (e?.division && state.eventsByCode.get(e.division)) || e;
+// Events a championship's "FIRST Championship & Premier Events" can mean.
+const isBigEvent = (e) => e.category === "World Championship" || (e.category === "Premier" && /premier event/i.test(e.name));
+
+function buildArrivals(data) {
+  state.wentTo = new Map();
+  state.arrivals = new Map();
+  for (const from of data.events) {
+    if (!from.advanced?.length) continue;
+    const after = from.end ?? from.start ?? "";
+    for (const n of from.advanced) {
+      const team = state.teamsByNumber.get(n);
+      const registered = (team?.events ?? []).map((c) => topEvent(state.eventsByCode.get(c))).filter(Boolean);
+      let went;
+      if (from.advancesToLabel) {
+        went = registered.filter((e) => isBigEvent(e) && e.teams?.length && (e.start ?? "") > after);
+      } else {
+        const next = topEvent(state.eventsByCode.get(from.advancesTo));
+        went = next && registered.includes(next) ? [next] : [];
+      }
+      went = [...new Set(went)];
+      state.wentTo.set(`${from.code}|${n}`, went);
+      for (const e of went) {
+        if (!state.arrivals.has(e.code)) state.arrivals.set(e.code, new Map());
+        state.arrivals.get(e.code).set(n, from);
+      }
+    }
+  }
+}
+
+// The events a team that advanced from `from` is registered for.
+const wentTo = (from, n) => state.wentTo.get(`${from.code}|${n}`) ?? [];
+
+// Teams on this event's roster that advanced to it, with where from.
+function arrivalsAt(e) {
+  const all = state.arrivals.get(topEvent(e).code);
+  if (!all) return new Map();
+  const roster = new Set(e.teams ?? []);
+  return new Map([...all].filter(([n]) => roster.has(n)));
 }
 
 // ---------------------------------------------------------------------------
@@ -608,8 +670,16 @@ function teamDetails(t) {
     t.robotName && `<dt>Robot</dt><dd>${esc(t.robotName)}</dd>`,
   ].filter(Boolean);
   const advancedFrom = events.filter((e) => e.advanced?.includes(t.number));
-  const target = (e) => e.advancesToLabel ?? (e.advancesTo ? eventName(e.advancesTo) : null);
-  const note = (e) => (e.advanced?.includes(t.number) ? advancedTag(target(e) ? `Advanced to ${target(e)}` : "Advanced") : "");
+  const target = (e) => {
+    const went = wentTo(e, t.number);
+    if (went.length) return went.map(shortName).join(", ");
+    return e.advancesToLabel ?? (e.advancesTo ? eventName(e.advancesTo) : null);
+  };
+  const note = (e) => {
+    if (!e.advanced?.includes(t.number)) return "";
+    const unregistered = e.advancesToLabel && !wentTo(e, t.number).length ? " · not registered at one yet" : "";
+    return advancedTag(target(e) ? `Advanced to ${target(e)}${unregistered}` : "Advanced");
+  };
   return `
     <div class="head">
       <div>
@@ -691,6 +761,33 @@ function advancementSection(e) {
     const slots = e.slots ? `${e.slots} slot${e.slots === 1 ? "" : "s"}` : "Teams";
     const done = e.advanced?.length ? ` · ${e.advanced.length} advanced` : e.status === "completed" ? "" : " · not decided yet";
     parts.push(`<div class="rank-badge adv"><span><strong>${slots}</strong> advance to ${where}${done}</span></div>`);
+    // For "FIRST Championship & Premier Events": where its teams registered.
+    if (e.advancesToLabel && e.advanced?.length) {
+      const counts = new Map();
+      let none = 0;
+      for (const n of e.advanced) {
+        const went = wentTo(e, n);
+        if (!went.length) none++;
+        for (const w of went) counts.set(w, (counts.get(w) ?? 0) + 1);
+      }
+      const items = [...counts]
+        .sort((a, b) => b[1] - a[1])
+        .map(([w, k]) => `<li data-event="${esc(w.code)}"><i class="diamond ${w.status}"></i><span class="main"><span>${esc(shortName(w))}</span><span class="meta">${esc(dateRange(w))}</span></span><span class="num">${k}</span></li>`);
+      parts.push(`<h3>Where its advancing teams registered</h3>
+        ${items.length ? `<ul class="list">${items.join("")}</ul>` : ""}
+        ${none ? `<p class="sub" style="margin:0">${none} not registered at the FIRST Championship or a Premier event${items.length ? "" : " yet"}.</p>` : ""}`);
+    }
+  }
+  // Teams here that advanced from another event, grouped by that event.
+  const arrived = arrivalsAt(e);
+  if (arrived.size) {
+    const bySource = new Map();
+    for (const from of arrived.values()) bySource.set(from, (bySource.get(from) ?? 0) + 1);
+    const sources = [...bySource].sort((a, b) => b[1] - a[1] || (a[0].start ?? "").localeCompare(b[0].start ?? ""));
+    parts.push(`<h3>Qualified here from (${sources.length} event${sources.length === 1 ? "" : "s"})</h3>
+      <ul class="list scroll">${sources.map(([f, k]) => eventRow(f, advancedTag(`${k} team${k === 1 ? "" : "s"}`))).join("")}</ul>
+      <p class="sub" style="margin:0">${arrived.size.toLocaleString()} of ${(e.teams ?? []).length.toLocaleString()} teams here advanced from another event.</p>`);
+    return parts.join("");
   }
   const feeders = (state.feeders.get(e.code) ?? []).sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
   if (feeders.length) {
@@ -712,6 +809,7 @@ function eventDetails(e) {
     .map((n) => state.teamsByNumber.get(n) ?? { number: n })
     .sort((a, b) => (order.get(a.number) ?? Infinity) - (order.get(b.number) ?? Infinity) || byRank(a, b));
   const avg = average(teams);
+  const arrived = arrivalsAt(e);
   const season = state.season;
   const location = [e.address, place(e)].filter(Boolean).join(", ") || (e.remote ? "Remote" : "TBA");
   return `
@@ -736,7 +834,12 @@ function eventDetails(e) {
     <h3>Teams (${teams.length})</h3>
     ${
       teams.length
-        ? `<ul class="list scroll">${teams.map((t) => teamRow(t, order.has(t.number) ? advancedTag() : "")).join("")}</ul>`
+        ? `<ul class="list scroll">${teams
+            .map((t) => {
+              const from = arrived.get(t.number);
+              return teamRow(t, order.has(t.number) ? advancedTag() : from ? advancedTag(`From ${from.name}`) : "");
+            })
+            .join("")}</ul>`
         : `<p class="sub" style="margin:0">Team list not published yet.</p>`
     }
     <div class="actions">

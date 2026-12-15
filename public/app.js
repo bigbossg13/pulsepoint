@@ -25,6 +25,9 @@ const COLOR_MODES = {
   opr: {
     title: "Season OPR, world rank",
     buckets: ["Bottom 50%", "Top 50%", "Top 25%", "Top 10%", "Top 5%", "Top 1%"],
+    // The legend is narrow: short labels, with "Top %" said once in its title.
+    short: ["<50%", "50%", "25%", "10%", "5%", "1%"],
+    legendTitle: "OPR world rank, top %",
     none: "No matches yet",
     bucket(team, ctx) {
       const rank = team.stats?.tot?.r;
@@ -74,6 +77,10 @@ const dateRange = (e) => {
   return `${a} – ${new Date(`${e.end}T00:00:00Z`).toLocaleDateString(undefined, opts)}`;
 };
 const seasonLabel = (s) => `${s}–${String(s + 1).slice(-2)}`;
+// PulseDash, the suite's pit display, opens straight onto an event (and team).
+const PIT_DISPLAY = "https://bigbossg13.github.io/pulsedash/view/";
+const pitDisplayUrl = (season, code, team) =>
+  `${PIT_DISPLAY}?${new URLSearchParams({ season, event: code, ...(team ? { team } : {}) })}`;
 
 const state = {
   season: null,
@@ -168,7 +175,7 @@ const eventLayer = L.markerClusterGroup({
     const kids = cluster.getAllChildMarkers().map((m) => m.options.status);
     const status = kids.includes("ongoing") ? "ongoing" : kids.includes("upcoming") ? "upcoming" : "completed";
     return L.divIcon({
-      html: `<div class="event-cluster"><div class="event-marker ${status}"></div><b>${n}</b></div>`,
+      html: `<div class="event-cluster ${status}"><div class="event-marker ${status}"></div><b>${n}</b></div>`,
       className: "",
       iconSize: [26, 26],
     });
@@ -352,7 +359,7 @@ function renderLegend(mode) {
     el.hidden = true;
     return;
   }
-  const buckets = mode.buckets.map((label, i) => ({ label, i })).filter((b) => b.label);
+  const buckets = (mode.short ?? mode.buckets).map((label, i) => ({ label, i })).filter((b) => b.label);
   const cols = `grid-template-columns:repeat(${buckets.length},minmax(0,1fr))`;
   const teams = f.showTeams
     ? `<div class="bar" style="${cols}">${buckets.map((b) => `<span style="background:${colorFor(b.i)}"></span>`).join("")}</div>
@@ -362,13 +369,31 @@ function renderLegend(mode) {
     f.showTeams && mode.none ? `<span><i class="dot" style="background:${colorFor(-1)}"></i>${esc(mode.none)}</span>` : "",
     ...(f.showEvents ? STATUSES.map(([s, label]) => `<span><i class="diamond ${s}"></i>${label}</span>`) : []),
   ].join("");
-  const title = f.showTeams ? mode.title : "Events";
-  const hint = f.showTeams && state.filters.colorBy !== "none" ? `<span class="hint">Clusters show their average</span>` : "";
-  const open = el.querySelector("details")?.open ?? !matchMedia("(max-width: 720px)").matches;
+  const title = f.showTeams ? (mode.legendTitle ?? mode.title) : "Events";
+  const hint = f.showTeams && state.filters.colorBy !== "none" ? `<span class="hint">Clusters show the average</span>` : "";
+  const open = el.querySelector("details")?.open ?? legendOpenPref();
   el.innerHTML = `<details ${open ? "open" : ""}><summary>${esc(title)}${hint}</summary>${teams}${
     keys ? `<div class="keys"${f.showTeams ? "" : ' style="border:0;padding:0"'}>${keys}</div>` : ""
   }</details>`;
+  el.querySelector("details").addEventListener("toggle", (e) => {
+    try {
+      localStorage.setItem("pulsepoint:legend", e.target.open ? "open" : "closed");
+    } catch {
+      /* storage may be off */
+    }
+  });
   el.hidden = false;
+}
+
+// The legend starts open on a first desktop visit, then remembers the choice.
+function legendOpenPref() {
+  try {
+    const saved = localStorage.getItem("pulsepoint:legend");
+    if (saved) return saved === "open";
+  } catch {
+    /* storage may be off */
+  }
+  return !matchMedia("(max-width: 720px)").matches;
 }
 
 function renderSummary(teamCount, eventCount) {
@@ -384,7 +409,7 @@ function renderSummary(teamCount, eventCount) {
     .sort((a, b) => a.stats.tot.r - b.stats.tot.r)
     .slice(0, 5);
   $("summary").innerHTML = top.length
-    ? `<h3>Top teams ${f.country ? "here" : "worldwide"} by OPR</h3>
+    ? `<h2>Top teams ${f.country ? "here" : "worldwide"} by OPR</h2>
        <ul class="list">${top
          .map(
            (t) =>
@@ -529,6 +554,8 @@ function teamDetails(t) {
     .filter(Boolean)
     .sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
   const season = state.season;
+  // The event a pit display is useful for: one that's live, else the next one.
+  const pitEvent = events.find((e) => e.status === "ongoing") ?? events.find((e) => e.status === "upcoming");
   const sub = [place(t) || "Location unknown", t.rookieYear && `Rookie year ${t.rookieYear}`].filter(Boolean).join(" · ");
   const extra = [
     t.school && `<dt>Organization</dt><dd>${esc(t.school)}</dd>`,
@@ -549,6 +576,7 @@ function teamDetails(t) {
     <h3>This season's events</h3>
     ${events.length ? `<ul class="list">${events.map(eventRow).join("")}</ul>` : `<p class="sub" style="margin:0">No events found yet.</p>`}
     <div class="actions">
+      ${pitEvent ? `<a class="btn brand" href="${esc(pitDisplayUrl(season, pitEvent.code, t.number))}" target="_blank" rel="noopener">Pit display for ${esc(pitEvent.name)} ↗</a>` : ""}
       <a class="btn primary" href="https://ftcscout.org/teams/${t.number}?season=${season}" target="_blank" rel="noopener">Open in FTCScout ↗</a>
       <a class="btn outline" href="https://ftc-events.firstinspires.org/${season}/team/${t.number}" target="_blank" rel="noopener">FTC Events ↗</a>
       ${safeUrl(t.website) ? `<a class="btn link" href="${esc(safeUrl(t.website))}" target="_blank" rel="noopener">Team website ↗</a>` : ""}
@@ -620,6 +648,7 @@ function eventDetails(e) {
         : `<p class="sub" style="margin:0">Team list not published yet.</p>`
     }
     <div class="actions">
+      ${e.status !== "completed" ? `<a class="btn brand" href="${esc(pitDisplayUrl(season, e.code))}" target="_blank" rel="noopener">Open the pit display ↗</a>` : ""}
       <a class="btn primary" href="https://ftcscout.org/events/${season}/${encodeURIComponent(e.code)}" target="_blank" rel="noopener">Open in FTCScout ↗</a>
       <a class="btn outline" href="https://ftc-events.firstinspires.org/${season}/${encodeURIComponent(e.code)}" target="_blank" rel="noopener">FTC Events ↗</a>
       ${safeUrl(e.liveStream) ? `<a class="btn link" href="${esc(safeUrl(e.liveStream))}" target="_blank" rel="noopener">Watch the livestream ↗</a>` : ""}
@@ -759,12 +788,17 @@ function setupFilters() {
     renderAll({ teams: false });
   });
 
-  $("season").addEventListener("change", async (e) => {
-    state.selected = null;
-    renderDetails();
-    await loadSeason(Number(e.target.value)).catch(showError);
-    writeHash();
-  });
+  const setCategories = (all) => {
+    f.categories = new Set(all ? CATEGORIES : []);
+    for (const tag of $("category-filters").querySelectorAll("[data-category]")) {
+      tag.setAttribute("aria-pressed", String(f.categories.has(tag.dataset.category)));
+    }
+    renderAll({ teams: false });
+  };
+  $("types-all").addEventListener("click", () => setCategories(true));
+  $("types-none").addEventListener("click", () => setCategories(false));
+
+  $("season").addEventListener("change", (e) => changeSeason(Number(e.target.value)));
 
   // On phones the controls live in a sheet opened from the filter button.
   $("sidebar-open").addEventListener("click", () => setSidebarOpen(true));
@@ -780,6 +814,14 @@ function setupFilters() {
   });
 }
 
+async function changeSeason(season) {
+  state.selected = null;
+  renderDetails();
+  $("season").value = season;
+  await loadSeason(season).catch(showError);
+  writeHash();
+}
+
 function setSidebarOpen(open) {
   $("sidebar").classList.toggle("open", open);
   $("sidebar-open").setAttribute("aria-expanded", String(open));
@@ -792,28 +834,47 @@ function setSidebarOpen(open) {
 function setupSearch(input, list) {
   let results = [];
   let active = -1;
+  let query = "";
 
   const run = () => {
-    const q = input.value.trim().toLowerCase();
-    results = q ? search(q) : [];
+    query = input.value.trim();
+    results = query ? search(query.toLowerCase()) : [];
     active = results.length ? 0 : -1;
     draw();
   };
+  // Seasons to offer when nothing matches: a team number missing from this
+  // season is often a team that only competed in another one.
+  const otherSeasons = () => (state.seasons ?? []).filter((s) => s !== state.season);
   const draw = () => {
-    list.hidden = results.length === 0;
-    list.innerHTML = results
-      .map(
-        (r, i) =>
-          `<li role="option" aria-selected="${i === active}" data-i="${i}"><span>${esc(r.label)}</span><span class="kind">${esc(r.kind)}</span></li>`,
-      )
+    list.hidden = !query;
+    if (results.length) {
+      list.innerHTML = results
+        .map(
+          (r, i) =>
+            `<li role="option" aria-selected="${i === active}" data-i="${i}"><span>${esc(r.label)}</span><span class="kind">${esc(r.kind)}</span></li>`,
+        )
+        .join("");
+      return;
+    }
+    const alt = otherSeasons()
+      .map((s) => `<li role="option" class="alt" data-season="${s}" aria-selected="false">Search ${seasonLabel(s)} instead</li>`)
       .join("");
+    list.innerHTML = `<li class="empty" role="option" aria-disabled="true" aria-selected="false"><strong>No team, city or event matches “${esc(
+      query,
+    )}”</strong> in ${seasonLabel(state.season)}. Check the number, or try a team name or city.</li>${alt}`;
   };
   const choose = (r) => {
     if (!r) return;
     input.value = "";
+    query = "";
     results = [];
     draw();
     select(r.type, r.id, { fly: true });
+  };
+  const trySeason = async (season) => {
+    await changeSeason(season);
+    run();
+    input.focus();
   };
 
   input.addEventListener("input", run);
@@ -824,19 +885,22 @@ function setupSearch(input, list) {
       active = (active + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
       draw();
     } else if (e.key === "Enter") {
-      choose(results[active]);
+      if (results.length) choose(results[active]);
+      else if (query && otherSeasons().length) trySeason(otherSeasons()[0]);
     } else if (e.key === "Escape") {
+      query = "";
       results = [];
       draw();
     }
   });
   list.addEventListener("mousedown", (e) => {
-    const li = e.target.closest("[data-i]");
-    if (li) {
-      e.preventDefault();
-      choose(results[Number(li.dataset.i)]);
-    }
+    const li = e.target.closest("[data-i], [data-season]");
+    if (!li) return;
+    e.preventDefault();
+    if (li.dataset.season) trySeason(Number(li.dataset.season));
+    else choose(results[Number(li.dataset.i)]);
   });
+  input.addEventListener("focus", () => query && draw());
   input.addEventListener("blur", () => setTimeout(() => (list.hidden = true), 100));
 }
 
@@ -909,6 +973,7 @@ async function main() {
   const manifest = await loadSeasons();
   const seasons = manifest.seasons ?? [];
   if (!seasons.length) throw new Error("No seasons available. Run `npm run build-data`.");
+  state.seasons = seasons;
   $("season").innerHTML = seasons.map((s) => `<option value="${s}">${seasonLabel(s)}</option>`).join("");
   // Default to the newest season that has match stats, so a season that has
   // only just kicked off doesn't open as a map of empty markers.

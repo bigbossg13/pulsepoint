@@ -6,6 +6,8 @@
 #   already published on the live site, so they deploy in a couple of minutes.
 # - Pushes that change the data pipeline (lib/, scripts/, package files)
 #   rebuild the data.
+# - Rebuilds start from the live data, so anything FTCScout fails to return
+#   keeps its last known value, and a finished season isn't rebuilt at all.
 name: Build data & deploy
 on:
   push:
@@ -55,9 +57,8 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Data mode: $mode"
 
-      - name: Reuse data from the live site
+      - name: Download the live data
         id: reuse
-        if: steps.mode.outputs.mode == 'reuse'
         continue-on-error: true
         env:
           BASE_URL: ${{ steps.pages.outputs.base_url }}
@@ -84,10 +85,9 @@ jobs:
           FTC_EVENTS_USERNAME: ${{ secrets.FTC_EVENTS_USERNAME }}
           FTC_EVENTS_TOKEN: ${{ secrets.FTC_EVENTS_TOKEN }}
         run: |
-          rm -f public/data/*.json
           current=$(node -e 'const d=new Date();console.log(d.getUTCMonth()>=8?d.getUTCFullYear():d.getUTCFullYear()-1)')
           # Previous season first: the current season's build uses its team list.
-          npm run build-data -- --season "$((current - 1))"
+          npm run build-data -- --season "$((current - 1))" --skip-if-final
           npm run build-data -- --season "$current"
 
       - name: Save geocode cache

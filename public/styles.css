@@ -489,7 +489,7 @@ kbd {
 .list .meta { font-size: 12px; color: var(--muted); }
 .list .meta.ongoing { color: var(--ev-live-ink); }
 .list .num { font: 500 13px var(--mono); white-space: nowrap; }
-.list.scroll { max-height: 320px; overflow-y: auto; }
+.list.scroll { max-height: 320px; overflow-y: auto; flex-shrink: 0; }
 
 .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: auto; }
 .btn {

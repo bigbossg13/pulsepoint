@@ -112,9 +112,29 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   className: "basemap",
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
-dark.addEventListener?.("change", () => renderAll());
 
-const colorFor = (bucket) => (bucket < 0 ? css("--t-none") : css(`--t${bucket}`));
+// Theme colors, read once per theme: getComputedStyle is too slow to call for
+// each of ~10,000 markers on every render.
+let palette = null;
+let paletteVersion = 0;
+const colors = () =>
+  (palette ??= { none: css("--t-none"), accent: css("--accent"), buckets: [0, 1, 2, 3, 4, 5].map((i) => css(`--t${i}`)) });
+const colorFor = (bucket) => (bucket < 0 ? colors().none : colors().buckets[bucket]);
+dark.addEventListener?.("change", () => {
+  palette = null;
+  paletteVersion++;
+  renderAll({ teams: false, events: false });
+});
+
+// Event marker icons, shared by every marker with the same status/selection.
+const eventIcons = new Map();
+function eventIcon(status, selected) {
+  const key = `${status}${selected ? " selected" : ""}`;
+  if (!eventIcons.has(key)) {
+    eventIcons.set(key, L.divIcon({ className: "", html: `<div class="event-marker ${key}"></div>`, iconSize: [16, 16] }));
+  }
+  return eventIcons.get(key);
+}
 
 const teamLayer = L.markerClusterGroup({
   chunkedLoading: true,
@@ -204,7 +224,7 @@ function buildMarkers() {
   }
   for (const ev of state.data.events) {
     if (!ev.loc) continue;
-    const m = L.marker(ev.loc, { pane: "events", status: ev.status, keyboard: true, title: ev.name });
+    const m = L.marker(ev.loc, { pane: "events", icon: eventIcon(ev.status, false), status: ev.status, keyboard: true, title: ev.name });
     m.bindTooltip(() => eventTooltip(ev), { direction: "top", offset: [0, -8] });
     m.on("click", () => select("event", ev.code));
     state.markers.events.set(ev.code, m);
@@ -230,47 +250,98 @@ function eventVisible(e, f = state.filters) {
   );
 }
 
-function renderAll() {
+// What the current selection highlights.
+function highlight() {
+  const sel = state.selected;
+  return {
+    team: sel?.kind === "team" ? sel.id : null,
+    event: sel?.kind === "event" ? sel.id : null,
+    city: sel?.kind === "city" ? new Set(state.cities.get(sel.id)?.teams.map((t) => t.number)) : null,
+  };
+}
+
+// Styles a team dot. Skips markers whose look hasn't changed, which is most of
+// them on any render.
+function styleTeam(team, m, mode, hl) {
+  const bucket = mode.bucket(team, state.ctx);
+  const isSel = team.number === hl.team;
+  const inCity = hl.city?.has(team.number) ?? false;
+  const key = `${bucket}|${isSel}|${inCity}|${paletteVersion}`;
+  m.options.bucket = bucket;
+  if (m._ppStyle === key) return false;
+  m._ppStyle = key;
+  m.setStyle({
+    fillColor: colorFor(bucket),
+    color: isSel || inCity ? colors().accent : "#fff",
+    weight: isSel ? 4 : inCity ? 3 : 2,
+  });
+  m.setRadius(isSel ? 11 : inCity ? 9 : 7);
+  return true;
+}
+
+function styleEvent(ev, m, hl) {
+  const sel = ev.code === hl.event;
+  const icon = eventIcon(ev.status, sel);
+  if (m.options.icon !== icon) m.setIcon(icon);
+  m.setZIndexOffset(sel ? 1000 : 0);
+}
+
+// Re-renders the map. `teams` / `events` say whether that layer's set of
+// visible markers may have changed and needs re-clustering; otherwise its
+// markers are only restyled (color mode or theme changes).
+function renderAll({ teams: relayoutTeams = true, events: relayoutEvents = true } = {}) {
   if (!state.data) return;
   const mode = COLOR_MODES[state.filters.colorBy];
-  const selectedTeam = state.selected?.kind === "team" ? state.selected.id : null;
-  const cityTeams =
-    state.selected?.kind === "city" ? new Set(state.cities.get(state.selected.id)?.teams.map((t) => t.number)) : null;
+  const hl = highlight();
 
   const teamMarkers = [];
+  let restyled = false;
   for (const team of state.data.teams) {
     const m = state.markers.teams.get(team.number);
     if (!m || !teamVisible(team)) continue;
-    const bucket = mode.bucket(team, state.ctx);
-    m.options.bucket = bucket;
-    const isSel = team.number === selectedTeam;
-    const inCity = cityTeams?.has(team.number);
-    m.setStyle({
-      fillColor: colorFor(bucket),
-      color: isSel || inCity ? css("--accent") : "#fff",
-      weight: isSel ? 4 : inCity ? 3 : 2,
-    });
-    m.setRadius(isSel ? 11 : inCity ? 9 : 7);
+    restyled = styleTeam(team, m, mode, hl) || restyled;
     teamMarkers.push(m);
   }
-  teamLayer.clearLayers();
-  teamLayer.addLayers(teamMarkers);
-
-  const selectedEvent = state.selected?.kind === "event" ? state.selected.id : null;
   const eventMarkers = [];
   for (const ev of state.data.events) {
     const m = state.markers.events.get(ev.code);
     if (!m || !eventVisible(ev)) continue;
-    const sel = ev.code === selectedEvent ? " selected" : "";
-    m.setIcon(L.divIcon({ className: "", html: `<div class="event-marker ${ev.status}${sel}"></div>`, iconSize: [16, 16] }));
-    m.setZIndexOffset(sel ? 1000 : 0);
+    styleEvent(ev, m, hl);
     eventMarkers.push(m);
   }
-  eventLayer.clearLayers();
-  eventLayer.addLayers(eventMarkers);
+  if (relayoutTeams) {
+    teamLayer.clearLayers();
+    teamLayer.addLayers(teamMarkers);
+  } else if (restyled) {
+    teamLayer.refreshClusters(); // cluster colors average their markers' buckets
+  }
+  if (relayoutEvents) {
+    eventLayer.clearLayers();
+    eventLayer.addLayers(eventMarkers);
+  }
 
   renderLegend(mode);
   renderSummary(teamMarkers.length, eventMarkers.length);
+  renderLinks();
+}
+
+// Restyles only the markers a selection change touches.
+function renderSelection(previous) {
+  const mode = COLOR_MODES[state.filters.colorBy];
+  const hl = highlight();
+  for (const sel of [previous, state.selected]) {
+    if (!sel) continue;
+    if (sel.kind === "event") {
+      const m = state.markers.events.get(sel.id);
+      if (m) styleEvent(state.eventsByCode.get(sel.id), m, hl);
+      continue;
+    }
+    const teams = sel.kind === "team" ? [state.teamsByNumber.get(sel.id)] : (state.cities.get(sel.id)?.teams ?? []);
+    for (const team of teams) {
+      const m = team && state.markers.teams.get(team.number);
+      if (m) styleTeam(team, m, mode, hl);
+    }
+  }
   renderLinks();
 }
 
@@ -328,7 +399,7 @@ function renderLinks() {
   linkLayer.clearLayers();
   const sel = state.selected;
   if (!sel) return;
-  const color = css("--accent");
+  const color = colors().accent;
   if (sel.kind === "team") {
     const team = state.teamsByNumber.get(sel.id);
     if (!team?.loc) return;
@@ -372,9 +443,10 @@ function lookup(kind, id) {
 }
 
 function select(kind, id, { fly = false } = {}) {
+  const previous = state.selected;
   state.selected = kind ? { kind, id } : null;
   writeHash();
-  renderAll();
+  renderSelection(previous);
   renderDetails();
   if (!fly || !kind) return;
   const item = lookup(kind, id);
@@ -555,7 +627,8 @@ function eventDetails(e) {
     </div>`;
 }
 
-const statusLabel = (s) => Object.fromEntries(STATUSES)[s] ?? s;
+const STATUS_LABELS = Object.fromEntries(STATUSES);
+const statusLabel = (s) => STATUS_LABELS[s] ?? s;
 
 function safeUrl(url) {
   if (!url) return null;
@@ -641,22 +714,22 @@ function setupFilters() {
   });
   $("show-teams").addEventListener("change", (e) => {
     f.showTeams = e.target.checked;
-    renderAll();
+    renderAll({ events: false });
   });
   $("show-events").addEventListener("change", (e) => {
     f.showEvents = e.target.checked;
-    renderAll();
+    renderAll({ teams: false });
   });
   $("only-stats").addEventListener("change", (e) => {
     f.onlyStats = e.target.checked;
-    renderAll();
+    renderAll({ events: false });
   });
   $("color-by").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-color]");
     if (!btn) return;
     f.colorBy = btn.dataset.color;
     for (const b of $("color-by").querySelectorAll("[data-color]")) b.setAttribute("aria-pressed", String(b === btn));
-    renderAll();
+    renderAll({ teams: false, events: false });
   });
 
   $("status-filters").innerHTML = STATUSES.map(
@@ -670,7 +743,7 @@ function setupFilters() {
     if (f.statuses.has(s)) f.statuses.delete(s);
     else f.statuses.add(s);
     chip.setAttribute("aria-pressed", String(f.statuses.has(s)));
-    renderAll();
+    renderAll({ teams: false });
   });
 
   $("category-filters").innerHTML = CATEGORIES.map(
@@ -683,7 +756,7 @@ function setupFilters() {
     if (f.categories.has(c)) f.categories.delete(c);
     else f.categories.add(c);
     tag.setAttribute("aria-pressed", String(f.categories.has(c)));
-    renderAll();
+    renderAll({ teams: false });
   });
 
   $("season").addEventListener("change", async (e) => {

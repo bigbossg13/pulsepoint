@@ -5,6 +5,7 @@
 //   npm run build-data                    # current season
 //   npm run build-data -- --season 2025   # a specific season
 //   npm run build-data -- --geocode-limit 500
+//   npm run build-data -- --season 2025 --skip-if-final
 //
 // FTC Events credentials (optional but recommended):
 //   FTC_EVENTS_USERNAME=... FTC_EVENTS_TOKEN=...
@@ -28,6 +29,8 @@ const { values: args } = parseArgs({
   options: {
     season: { type: "string" },
     "geocode-limit": { type: "string" },
+    // Don't rebuild a season that is over and already published with stats.
+    "skip-if-final": { type: "boolean", default: false },
     out: { type: "string", default: join(root, "public", "data") },
   },
 });
@@ -45,6 +48,28 @@ async function attempt(label, fn) {
   }
 }
 
+const readJson = (path) => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+// The dataset the last run published, when the workflow downloaded it into the
+// output folder. It fills in rosters and stats FTCScout fails to return.
+const previous = readJson(join(args.out, `${season}.json`));
+
+if (
+  args["skip-if-final"] &&
+  previous?.teams?.some((t) => t.stats?.tot) &&
+  previous.events?.length &&
+  previous.events.every((e) => e.status === "completed")
+) {
+  log("Season is over and already published with stats; keeping it as is.");
+  process.exit(0);
+}
+
 let officialEvents = null;
 let officialTeams = null;
 if (official.hasCredentials()) {
@@ -59,20 +84,37 @@ if (official.hasCredentials()) {
 }
 
 log("FTCScout: fetching events…");
-const scoutEvents = await attempt("FTCScout events", () => scout.fetchEvents(season));
-const attendance = attendanceFromEvents(scoutEvents ?? []);
-
-const numbers = [...new Set([...(officialTeams ?? []).map((t) => t.teamNumber), ...attendance.keys()])].sort(
-  (a, b) => a - b,
+const scoutEvents = await attempt("FTCScout events", () =>
+  scout.fetchEvents(season, { onProgress: (d, t) => (d % 500 === 0 || d === t) && log(`  ${d}/${t} rosters`) }),
 );
+
+// Rosters FTCScout didn't return this time come from the last published data.
+const previousRosters = new Map((previous?.events ?? []).map((e) => [e.code, e.teams ?? []]));
+const asScoutRoster = (numbers) => numbers.map((teamNumber) => ({ teamNumber }));
+let carriedRosters = 0;
+for (const e of scoutEvents ?? []) {
+  if (!e.teams && previousRosters.get(e.code)?.length) {
+    e.teams = asScoutRoster(previousRosters.get(e.code));
+    carriedRosters++;
+  }
+}
+const attendance = attendanceFromEvents(
+  scoutEvents ?? [...previousRosters].map(([code, teams]) => ({ code, teams: asScoutRoster(teams) })),
+);
+
+// Only teams that played at an event can have stats, and the FTC Events API
+// already covers the rest, so FTCScout is asked about those teams only.
+const numbers = [...attendance.keys()].sort((a, b) => a - b);
 log(`FTCScout: fetching ${numbers.length} teams…`);
-const scoutTeams = numbers.length
+const fetched = numbers.length
   ? await attempt("FTCScout teams", () =>
       scout.fetchTeams(season, numbers, {
-        onProgress: (d, t) => (d % 1000 === 0 || d === t) && log(`  ${d}/${t} teams`),
+        onProgress: (d, t) => (d % 1500 === 0 || d === t) && log(`  ${d}/${t} teams`),
       }),
     )
-  : [];
+  : { teams: [], failed: [] };
+const scoutTeams = fetched?.teams ?? null;
+const failedTeams = new Set(fetched?.failed ?? numbers);
 
 if (!officialEvents && !officialTeams && !scoutEvents) {
   console.error("Neither FTCScout nor the FTC Events API returned data; aborting.");
@@ -81,6 +123,25 @@ if (!officialEvents && !officialTeams && !scoutEvents) {
 
 const merged = mergeTeams({ scoutTeams: scoutTeams ?? [], officialTeams: officialTeams ?? [], attendance });
 const events = mergeEvents({ scoutEvents: scoutEvents ?? [], officialEvents: officialEvents ?? [] });
+
+// Keep what the last run knew about teams FTCScout couldn't return this time.
+const previousTeams = new Map((previous?.teams ?? []).map((t) => [t.number, t]));
+let carriedTeams = 0;
+for (const team of merged) {
+  const prev = failedTeams.has(team.number) && previousTeams.get(team.number);
+  if (!prev) continue;
+  for (const key of ["name", "school", "city", "state", "country", "rookieYear", "website", "stats"]) {
+    if (team[key] == null && prev[key] != null) team[key] = prev[key];
+  }
+  carriedTeams++;
+}
+if (!scoutEvents) {
+  for (const ev of events) if (!ev.teams.length && previousRosters.get(ev.code)?.length) ev.teams = previousRosters.get(ev.code);
+}
+if (carriedRosters || carriedTeams || !scoutEvents) {
+  log(`Kept last run's data for ${scoutEvents ? carriedRosters : "all"} event rosters and ${carriedTeams} teams FTCScout didn't return.`);
+}
+if (failedTeams.size) log(`FTCScout couldn't return ${failedTeams.size} of ${numbers.length} teams.`);
 
 // Last season's teams (if that season was built first) tell us which
 // registrations are likely active early in this season.

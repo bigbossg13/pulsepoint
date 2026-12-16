@@ -28,13 +28,14 @@ and events at their venue address, using OpenStreetMap
 - Team panel: EPA and OPR with world ranks, the team's events (marked where it advanced, and to where), and links to FTCScout / FTC Events. Dashed lines connect the team to its events on the map.
 - Event panel: venue, dates, livestream, advancement (slots, where teams advance to, who advanced), the attending teams with advancing teams first, and the field's average rating. Lines connect the event to its teams (solid for teams that advanced) and to the event it feeds.
 - Championship panel: the events that send teams to it.
-- A season selector and shareable URLs (`#season=2025&team=12345`, `#event=USCAFFS`, `#country=USA&state=CA`).
+- A 3D globe view (the button at the bottom right): the same dots, filters and selection on a spinnable globe, with links drawn as great-circle arcs. It uses MapLibre GL, which is only downloaded when the globe is first opened, and needs WebGL.
+- A season selector and shareable URLs (`#season=2025&team=12345`, `#event=USCAFFS`, `#country=USA&state=CA`, `&view=globe`).
 - Light and dark themes, and a mobile layout.
 
 ## Running locally
 
 ```sh
-npm install                       # also copies Leaflet into public/vendor
+npm install                       # also copies Leaflet and MapLibre into public/vendor
 export FTC_EVENTS_USERNAME=...    # free key: https://ftc-events.firstinspires.org/services/API/register
 export FTC_EVENTS_TOKEN=...
 npm run build-data                # current season → public/data/<season>.json
@@ -78,6 +79,7 @@ lib/merge.js         merges both sources into one dataset
 lib/geocode.js       cached Nominatim geocoder
 scripts/build-data.js  builds public/data/<season>.json
 public/              the static site (Leaflet + markercluster)
+public/globe.js      the 3D globe view (MapLibre GL, lazy-loaded)
 server.js            local static server
 ```
 

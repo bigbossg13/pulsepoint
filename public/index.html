@@ -101,6 +101,7 @@
 
   <main class="map-wrap">
     <div id="map" aria-label="Map of FTC teams and events"></div>
+    <div id="globe" class="globe" aria-label="3D globe of FTC teams and events" hidden></div>
 
     <div class="mobile-bar only-mobile">
       <div class="search-box">
@@ -117,6 +118,10 @@
     <div id="stats-pill" class="stats-pill" aria-live="polite"></div>
     <div id="legend" class="legend" aria-label="Legend"></div>
     <section id="details" class="details" aria-label="Selection details" hidden></section>
+    <button id="view-toggle" class="view-toggle" type="button" aria-pressed="false" title="View on a 3D globe">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg>
+      <span class="label">3D globe</span>
+    </button>
     <div id="loading" class="loading" role="status">Loading map data…</div>
   </main>
 

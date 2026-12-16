@@ -13,6 +13,9 @@ const files = [
   ["leaflet/dist/images", "images"],
   ["leaflet.markercluster/dist/leaflet.markercluster.js", "leaflet.markercluster.js"],
   ["leaflet.markercluster/dist/MarkerCluster.css", "MarkerCluster.css"],
+  // Only downloaded when someone opens the 3D globe view.
+  ["maplibre-gl/dist/maplibre-gl.js", "maplibre-gl.js"],
+  ["maplibre-gl/dist/maplibre-gl.css", "maplibre-gl.css"],
 ];
 
 mkdirSync(out, { recursive: true });

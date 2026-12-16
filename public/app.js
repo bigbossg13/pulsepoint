@@ -123,6 +123,8 @@ const state = {
   // Premier event they're registered for once those rosters are published.
   wentTo: new Map(), // "fromCode|team" -> [top-level events]
   arrivals: new Map(), // top-level event code -> Map(team -> event it advanced from)
+  view: "map", // "map" (flat Leaflet map) or "globe" (3D MapLibre globe)
+  visible: { teams: [], events: [] }, // what the last render showed
 };
 
 // ---------------------------------------------------------------------------
@@ -152,6 +154,7 @@ const colorFor = (bucket) => (bucket < 0 ? colors().none : colors().buckets[buck
 dark.addEventListener?.("change", () => {
   palette = null;
   paletteVersion++;
+  globe?.setTheme(globeTheme());
   renderAll({ teams: false, events: false });
 });
 
@@ -343,20 +346,26 @@ function renderAll({ teams: relayoutTeams = true, events: relayoutEvents = true 
   const hl = highlight();
 
   const teamMarkers = [];
+  const teams = [];
   let restyled = false;
   for (const team of state.data.teams) {
     const m = state.markers.teams.get(team.number);
     if (!m || !teamVisible(team)) continue;
     restyled = styleTeam(team, m, mode, hl) || restyled;
     teamMarkers.push(m);
+    teams.push(team);
   }
   const eventMarkers = [];
+  const events = [];
   for (const ev of state.data.events) {
     const m = state.markers.events.get(ev.code);
     if (!m || !eventVisible(ev)) continue;
     styleEvent(ev, m, hl);
     eventMarkers.push(m);
+    events.push(ev);
   }
+  state.visible = { teams, events };
+  drawGlobe();
   if (relayoutTeams) {
     teamLayer.clearLayers();
     teamLayer.addLayers(teamMarkers);
@@ -390,6 +399,7 @@ function renderSelection(previous) {
       if (m) styleTeam(team, m, mode, hl);
     }
   }
+  globe?.setHighlight(globeHighlight());
   renderLinks();
 }
 
@@ -462,30 +472,43 @@ function renderSummary(teamCount, eventCount) {
 }
 
 // Lines from the selected team to its events, or from an event to its teams.
+// Drawn on whichever view is showing; the globe draws them as great-circle arcs.
 function renderLinks() {
+  const links = selectionLinks();
   linkLayer.clearLayers();
+  if (globe) globe.setLinks(state.view === "globe" ? links : []);
+  if (state.view !== "map") return;
+  for (const { from, to, color, width, opacity, dash } of links) {
+    L.polyline([from, to], { renderer, color, weight: width, opacity, dashArray: dash || undefined, interactive: false }).addTo(linkLayer);
+  }
+}
+
+// [{ from, to, color, width, opacity, dash }]; `dash` is a Leaflet dash
+// pattern, or "" for a solid line.
+function selectionLinks() {
   const sel = state.selected;
-  if (!sel) return;
+  if (!sel) return [];
+  const links = [];
   const color = colors().accent;
   if (sel.kind === "team") {
     const team = state.teamsByNumber.get(sel.id);
-    if (!team?.loc) return;
+    if (!team?.loc) return [];
     for (const code of team.events ?? []) {
       const ev = state.eventsByCode.get(code);
-      if (ev?.loc) L.polyline([team.loc, ev.loc], { renderer, color, weight: 2, opacity: 0.8, dashArray: "4 6", interactive: false }).addTo(linkLayer);
+      if (ev?.loc) links.push({ from: team.loc, to: ev.loc, color, width: 2, opacity: 0.8, dash: "4 6" });
     }
   } else if (sel.kind === "event") {
     const ev = state.eventsByCode.get(sel.id);
-    if (!ev?.loc) return;
+    if (!ev?.loc) return [];
     // Teams that advanced from the event get solid lines.
     const advanced = new Set(ev.advanced ?? []);
     for (const n of ev.teams ?? []) {
       const t = state.teamsByNumber.get(n);
       if (!t?.loc) continue;
       const style = advanced.has(n)
-        ? { weight: 2.5, opacity: 0.95 }
-        : { weight: 1.5, opacity: advanced.size ? 0.35 : 0.6, dashArray: "3 6" };
-      L.polyline([ev.loc, t.loc], { renderer, color, interactive: false, ...style }).addTo(linkLayer);
+        ? { width: 2.5, opacity: 0.95, dash: "" }
+        : { width: 1.5, opacity: advanced.size ? 0.35 : 0.6, dash: "3 6" };
+      links.push({ from: ev.loc, to: t.loc, color, ...style });
     }
     // The event this one advances teams to, and the events that feed it.
     const ink = colors().ink;
@@ -499,10 +522,9 @@ function renderLinks() {
       ...targets.filter((t) => t.loc).map((t) => [ev.loc, t.loc]),
       ...sources.filter((f) => f.loc).map((f) => [f.loc, ev.loc]),
     ];
-    for (const [a, b] of flows) {
-      L.polyline([a, b], { renderer, color: ink, weight: 3, opacity: 0.7, dashArray: "10 6", interactive: false }).addTo(linkLayer);
-    }
+    for (const [from, to] of flows) links.push({ from, to, color: ink, width: 3, opacity: 0.7, dash: "10 6" });
   }
+  return links;
 }
 
 // ---------------------------------------------------------------------------
@@ -600,6 +622,11 @@ function select(kind, id, { fly = false } = {}) {
   pts.splice(0, pts.length, ...pts.filter(Boolean));
   // Keep the target in the part of the map the details card doesn't cover.
   const [padTL, padBR] = detailsPadding();
+  if (state.view === "globe" && globe) {
+    const padding = { top: padTL.y, left: padTL.x, bottom: padBR.y, right: padBR.x };
+    globe.fit(pts, padding, pts.length > 1 ? 10 : Math.max(globe.getView().zoom, 10));
+    return;
+  }
   const maxZoom = Math.max(map.getZoom(), 11);
   map.flyToBounds(L.latLngBounds(pts), {
     paddingTopLeft: padTL,
@@ -946,7 +973,9 @@ function fitToFilter() {
     ...state.data.teams.filter((t) => teamVisible(t)).map((t) => t.loc),
     ...state.data.events.filter((e) => eventVisible(e)).map((e) => e.loc),
   ];
-  if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 9 });
+  if (!pts.length) return;
+  if (state.view === "globe" && globe) globe.fit(pts, 30, 8);
+  else map.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 9 });
 }
 
 function setupFilters() {
@@ -1163,6 +1192,122 @@ function search(q) {
 }
 
 // ---------------------------------------------------------------------------
+// 3D globe view (globe.js, loaded on first use)
+
+let globe = null;
+let globeLoading = null;
+
+function globeTheme() {
+  const root = document.documentElement;
+  const isDark = root.dataset.theme === "dark" || (root.dataset.theme !== "light" && dark.matches);
+  const ev = (fill, edge) => ({ fill: css(fill), edge: edge.startsWith("--") ? css(edge) : edge });
+  return {
+    dark: isDark,
+    accent: colors().accent,
+    events: {
+      upcoming: ev("--ev-upcoming", "--ev-upcoming-edge"),
+      ongoing: ev("--ev-live", "#ffffff"),
+      completed: ev("--ev-done", "--ev-done-edge"),
+    },
+  };
+}
+
+function globeHighlight() {
+  const hl = highlight();
+  return { ...hl, cityKey: state.selected?.kind === "city" ? state.selected.id : null };
+}
+
+// Sends what's visible to the globe, if it's showing. Colors come from the
+// same buckets the flat map's markers were just styled with.
+function drawGlobe() {
+  if (!globe || state.view !== "globe") return;
+  globe.setHighlight(globeHighlight());
+  globe.setData({
+    teams: state.visible.teams.map((t) => ({ id: t.number, loc: t.loc, color: colorFor(state.markers.teams.get(t.number).options.bucket) })),
+    events: state.visible.events.map((e) => ({ id: e.code, loc: e.loc, status: e.status })),
+  });
+}
+
+// MapLibre's zoom levels are one step out from Leaflet's (512px tiles); the
+// world view starts a little closer so the globe fills the screen.
+const globeZoom = () => Math.max(1.8, map.getZoom() - 1);
+
+async function ensureGlobe() {
+  if (globe) return globe;
+  globeLoading ??= (async () => {
+    const { createGlobe, webglAvailable } = await import("./globe.js");
+    if (!webglAvailable()) throw new Error("The 3D globe needs WebGL, which this browser doesn't have turned on.");
+    const c = map.getCenter();
+    const view = { center: [c.lng, c.lat], zoom: globeZoom() };
+    globe = await createGlobe($("globe"), {
+      view,
+      theme: globeTheme(),
+      onSelect: (kind, id) => select(kind, id),
+      tooltip: (kind, id) => (kind === "team" ? teamTooltip(state.teamsByNumber.get(id)) : eventTooltip(state.eventsByCode.get(id))),
+    });
+    return globe;
+  })().finally(() => (globeLoading = null));
+  return globeLoading;
+}
+
+async function setView(view) {
+  if (view === state.view) return;
+  const btn = $("view-toggle");
+  if (view === "globe") {
+    btn.disabled = true;
+    btn.classList.add("busy");
+    $("globe").hidden = false;
+    try {
+      const fresh = !globe;
+      await ensureGlobe();
+      if (!fresh) {
+        const c = map.getCenter();
+        globe.setView({ center: [c.lng, c.lat], zoom: globeZoom() });
+      }
+      globe.resize();
+    } catch (err) {
+      console.error(err);
+      $("globe").hidden = true;
+      flash(err.message?.includes("WebGL") ? err.message : "The 3D globe couldn't load. Try again in a moment.");
+      return;
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove("busy");
+    }
+  } else if (globe) {
+    // Carry the view back to the flat map.
+    const { center, zoom } = globe.getView();
+    const lng = ((((center[0] + 180) % 360) + 360) % 360) - 180;
+    $("globe").hidden = true;
+    map.setView([center[1], lng], Math.max(2, Math.round(zoom + 1)), { animate: false });
+  } else {
+    $("globe").hidden = true;
+  }
+  state.view = view;
+  document.body.classList.toggle("globe-view", view === "globe");
+  btn.setAttribute("aria-pressed", String(view === "globe"));
+  btn.querySelector(".label").textContent = view === "globe" ? "Flat map" : "3D globe";
+  btn.title = view === "globe" ? "Back to the flat map" : "View on a 3D globe";
+  if (view === "map") map.invalidateSize();
+  drawGlobe();
+  renderLinks();
+  writeHash();
+}
+
+function setupGlobeToggle() {
+  $("view-toggle").addEventListener("click", () => setView(state.view === "globe" ? "map" : "globe"));
+}
+
+// A short message over the map that fades on its own.
+function flash(text) {
+  const el = $("loading");
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(flash.timer);
+  flash.timer = setTimeout(() => (el.hidden = true), 4000);
+}
+
+// ---------------------------------------------------------------------------
 // URL state: #season=2025&team=1234 / &event=USCAFFS / &city=Houston|TX|USA / &country=USA
 
 function readHash() {
@@ -1174,6 +1319,7 @@ function readHash() {
     city: p.get("city"),
     country: p.get("country") ?? "",
     state: p.get("state") ?? "",
+    view: p.get("view") === "globe" ? "globe" : "map",
   };
 }
 
@@ -1183,6 +1329,7 @@ function writeHash() {
   if (state.filters.country) p.set("country", state.filters.country);
   if (state.filters.state) p.set("state", state.filters.state);
   if (state.selected) p.set(state.selected.kind, state.selected.id);
+  if (state.view === "globe") p.set("view", "globe");
   history.replaceState(null, "", `#${p}`);
 }
 
@@ -1198,6 +1345,7 @@ async function main() {
   setupFilters();
   setupSearch($("search"), $("search-results"));
   setupSearch($("search-m"), $("search-results-m"));
+  setupGlobeToggle();
   const initial = readHash();
   const manifest = await loadSeasons();
   const seasons = manifest.seasons ?? [];
@@ -1213,6 +1361,7 @@ async function main() {
   state.filters.state = initial.state;
   await loadSeason(season);
   $("state").value = state.filters.state;
+  if (initial.view === "globe") await setView("globe");
   fitToFilter();
   if (initial.team) select("team", initial.team, { fly: true });
   else if (initial.event) select("event", initial.event, { fly: true });

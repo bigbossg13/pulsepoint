@@ -22,8 +22,9 @@ import { activeTeams, attendanceFromEvents, mergeEvents, mergeTeams } from "../l
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Bump when the dataset gains fields, so finished seasons are rebuilt once to
-// get them. 2: EPA and advancement.
-const DATA_VERSION = 2;
+// get them. 2: EPA and advancement. 3: FTC Events' "Non-Advancement" and
+// "Off-Season" types categorized as scrimmages and off-season events.
+const DATA_VERSION = 3;
 
 // FTC seasons are named by their starting year and kick off in September.
 export function currentSeason(now = new Date()) {

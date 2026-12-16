@@ -34,7 +34,13 @@ test("event categories normalise both APIs' type labels", () => {
   assert.equal(eventCategory("Championship"), "Championship");
   assert.equal(eventCategory("SuperQualifier"), "Premier");
   assert.equal(eventCategory("OffSeason"), "Off-Season");
+  // FTC Events' labels for the same types.
+  assert.equal(eventCategory("Off-Season"), "Off-Season");
+  assert.equal(eventCategory("Non-Advancement"), "Scrimmage");
+  assert.equal(eventCategory("Scrimmage"), "Scrimmage");
   assert.equal(eventCategory("Kickoff"), "Other");
+  assert.equal(eventCategory("Demo / Exhibition"), "Other");
+  assert.equal(eventCategory("Volunteer Signup"), "Other");
 });
 
 test("event status prefers FTCScout progress, falls back to dates", () => {

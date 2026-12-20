@@ -55,6 +55,9 @@ const COLOR_MODES = {
   rookie: {
     title: "Team experience",
     buckets: ["10+ seasons", "6–9 seasons", "3–5 seasons", "2 seasons", "", "Rookie"],
+    // As with the rank legend: short labels, with "seasons" said in the title.
+    short: ["10+", "6–9", "3–5", "2", "", "Rookie"],
+    legendTitle: "Team experience, seasons",
     none: "Unknown",
     bucket(team, ctx) {
       if (!team.rookieYear) return -1;

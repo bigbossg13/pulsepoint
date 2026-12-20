@@ -287,7 +287,8 @@ function teamTooltip(t) {
     .filter(([, r]) => r.of(t)?.tot)
     .map(([, r]) => ` · ${r.label} ${fmt(r.of(t).tot.v)} (#${r.of(t).tot.r})`)
     .join("");
-  return `<strong>${t.number}</strong> ${esc(t.name ?? "")}<br><span style="opacity:.75">${esc(place(t))}${ratings}</span>`;
+  const carried = t.lastSeasonOnly ? ` · ${seasonLabel(state.season - 1)} team` : "";
+  return `<strong>${t.number}</strong> ${esc(t.name ?? "")}<br><span style="opacity:.75">${esc(place(t))}${ratings}${carried}</span>`;
 }
 function eventTooltip(e) {
   return `<strong>${esc(e.name)}</strong><br><span style="opacity:.75">${esc(e.category)} · ${esc(dateRange(e))}</span>`;
@@ -663,6 +664,14 @@ function renderDetails({ refresh = false } = {}) {
   const item = lookup(sel.kind, sel.id);
   el.innerHTML = sel.kind === "team" ? teamDetails(item) : sel.kind === "event" ? eventDetails(item) : cityDetails(item);
   el.querySelector(".close")?.addEventListener("click", () => select(null));
+  // "See its 2025–26 season": switch season and keep the team selected.
+  for (const a of el.querySelectorAll("a[data-season]")) {
+    a.addEventListener("click", async (e) => {
+      e.preventDefault();
+      await changeSeason(Number(a.dataset.season));
+      select("team", Number(a.dataset.team), { fly: true });
+    });
+  }
   if (refresh) return;
   el.scrollTop = 0;
   if (matchMedia("(max-width: 720px)").matches) setSidebarOpen(false);
@@ -684,11 +693,24 @@ const eventName = (code) => state.eventsByCode.get(code)?.name ?? code;
 const advancedTag = (text = "Advanced") => `<span class="adv-tag">${esc(text)}</span>`;
 
 function rankBadge(t, m = metric()) {
+  if (t.lastSeasonOnly) return lastSeasonBadge(t);
   const r = rating(t, m)?.tot?.r;
   if (!r) return `<div class="rank-badge none"><i class="dot" style="background:${colorFor(-1)}"></i>No matches played yet this season</div>`;
   const bucket = COLOR_MODES[m].bucket(t, state.ctx);
   const label = bucket >= 1 ? `<strong>${esc(COLOR_MODES[m].buckets[bucket])} worldwide</strong> · ` : "";
   return `<div class="rank-badge"><i class="dot" style="background:${colorFor(bucket)}"></i><span>${label}rank #${r.toLocaleString()} of ${state.ctx.ranked[m].toLocaleString()} by ${RATINGS[m].label}</span></div>`;
+}
+
+// A team carried over from last season's list: its region hasn't started
+// this season yet, so it isn't on a roster (or registered) for it yet.
+function lastSeasonBadge(t) {
+  const prev = state.season - 1;
+  const link = state.seasons?.includes(prev)
+    ? ` <a href="#season=${prev}&team=${t.number}" data-season="${prev}" data-team="${t.number}">See its ${seasonLabel(prev)} season</a>`
+    : "";
+  return `<div class="rank-badge none"><i class="dot" style="background:${colorFor(-1)}"></i><span><strong>Competed in ${seasonLabel(prev)}</strong> · not on a ${seasonLabel(
+    state.season,
+  )} roster yet. Shown until events in its region get going.${link}</span></div>`;
 }
 
 const statBox = (label, st, cls = "") =>

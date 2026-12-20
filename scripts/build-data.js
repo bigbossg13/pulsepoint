@@ -196,13 +196,15 @@ if (!args["no-epa"] && events.length) {
 }
 
 // Last season's teams (if that season was built first) tell us which
-// registrations are likely active early in this season.
+// registrations are likely active early in this season, and stand in for
+// teams in regions that haven't started playing yet.
 const lastSeasonPath = join(args.out, `${season - 1}.json`);
-const lastSeasonTeams = existsSync(lastSeasonPath)
-  ? new Set(JSON.parse(readFileSync(lastSeasonPath, "utf8")).teams.map((t) => t.number))
-  : null;
-const teams = activeTeams(merged, { events, season, lastSeasonTeams });
-if (teams.length < merged.length) log(`Dropped ${merged.length - teams.length} registered teams that look inactive this season.`);
+const lastSeason = existsSync(lastSeasonPath) ? JSON.parse(readFileSync(lastSeasonPath, "utf8")).teams : null;
+const teams = activeTeams(merged, { events, season, lastSeason });
+const carriedTeams = teams.filter((t) => t.lastSeasonOnly).length;
+const droppedTeams = merged.length - (teams.length - carriedTeams);
+if (droppedTeams) log(`Dropped ${droppedTeams} registered teams that look inactive this season.`);
+if (carriedTeams) log(`Carried ${carriedTeams} of last season's teams into regions that haven't started playing yet.`);
 
 const geocoder = new Geocoder({ cachePath: join(root, "data", "geocache.json"), limit: geocodeLimit });
 log(`Geocoding ${teams.length} teams and ${events.length} events (cache: ${Object.keys(geocoder.cache).length})…`);

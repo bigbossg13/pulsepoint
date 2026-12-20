@@ -115,7 +115,7 @@ test("Chinese Taipei is geocoded as Taiwan, restricted to Taiwan", async () => {
   assert.deepEqual(calls.at(-1), { q: "1 Main Rd, Taipei, Taiwan", countrycodes: "tw" });
 });
 
-test("activeTeams keeps returning teams and rookies until the April 25 cutoff, then only competitors", () => {
+test("activeTeams keeps returning teams and rookies until the cutoff, then only competitors", () => {
   const teams = [
     { number: 1, events: ["A"] },              // on a roster
     { number: 2, rookieYear: 2026 },           // rookie
@@ -124,12 +124,14 @@ test("activeTeams keeps returning teams and rookies until the April 25 cutoff, t
   ];
   const last = [{ number: 3 }];
   const nums = (ts) => ts.map((t) => t.number);
-  assert.equal(teamCutoff(2026), "2027-04-25");
-  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, today: "2026-12-20" })), [1, 2, 3]);
-  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, today: "2027-04-25" })), [1, 2, 3]);
-  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, today: "2027-04-26" })), [1]);
-  assert.deepEqual(nums(activeTeams(teams, { season: 2026, today: "2026-12-20" })), [1, 2, 3, 4]);
-  assert.deepEqual(nums(activeTeams([{ number: 5 }], { season: 2026, today: "2027-05-01" })), [5]);
+  const cutoff = "2027-04-22";
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, cutoff, today: "2026-12-20" })), [1, 2, 3]);
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, cutoff, today: "2027-04-22" })), [1, 2, 3]);
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, cutoff, today: "2027-04-23" })), [1]);
+  // No cutoff known: no one is dropped for not having played.
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, today: "2027-06-01" })), [1, 2, 3]);
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, cutoff, today: "2026-12-20" })), [1, 2, 3, 4]);
+  assert.deepEqual(nums(activeTeams([{ number: 5 }], { season: 2026, cutoff, today: "2027-05-01" })), [5]);
 });
 
 test("activeTeams carries last season's teams into regions yet to start, until the cutoff", () => {
@@ -156,7 +158,8 @@ test("activeTeams carries last season's teams into regions yet to start, until t
     { number: 7, region: "NG", country: "Nigeria" }, // no events scheduled in Nigeria yet: carried
   ];
   const today = "2026-12-20";
-  const out = activeTeams(teams, { events, season: 2026, lastSeason, today });
+  const cutoff = "2027-04-22";
+  const out = activeTeams(teams, { events, season: 2026, lastSeason, cutoff, today });
   assert.deepEqual(out.map((t) => t.number), [1, 2, 3, 4, 7]);
   // Carried teams have none of last season's results, and say where they came from.
   assert.deepEqual(out[3], { number: 4, region: "ZA", name: "Not registered yet", events: [], lastSeasonOnly: true });
@@ -164,7 +167,61 @@ test("activeTeams carries last season's teams into regions yet to start, until t
 
   // Once South Africa is under way, its carried teams go; registered ones stay until the cutoff.
   const later = events.map((e) => (e.region === "ZA" ? { ...e, status: "completed" } : e));
-  assert.deepEqual(activeTeams(teams, { events: later, season: 2026, lastSeason, today }).map((t) => t.number), [1, 2, 3, 7]);
+  assert.deepEqual(activeTeams(teams, { events: later, season: 2026, lastSeason, cutoff, today }).map((t) => t.number), [1, 2, 3, 7]);
   // After the cutoff only teams that played remain, and nothing is carried.
-  assert.deepEqual(activeTeams(teams, { events: later, season: 2026, lastSeason, today: "2027-04-26" }).map((t) => t.number), [1]);
+  assert.deepEqual(activeTeams(teams, { events: later, season: 2026, lastSeason, cutoff, today: "2027-04-23" }).map((t) => t.number), [1]);
+});
+
+test("teamCutoff is last season's final pre-Worlds regional championship, a year on", () => {
+  const lastSeason = [
+    { category: "Championship", code: "USCACMP", end: "2026-03-01" },
+    { category: "Championship", code: "GBCMP", end: "2026-04-22" },
+    { category: "Championship", code: "GBCMPDIV1", division: "GBCMP", end: "2026-04-23" }, // divisions follow their parent
+    { category: "World Championship", code: "FTCCMP1", start: "2026-04-29", end: "2026-05-02" },
+    { category: "Championship", code: "ILCMP", end: "2026-07-09" }, // after Worlds: ignored
+    { category: "Qualifier", code: "USCAQ", end: "2026-04-28" },
+  ];
+  assert.equal(teamCutoff(lastSeason), "2027-04-22");
+  // Without Worlds in the data, every championship counts.
+  assert.equal(teamCutoff(lastSeason.filter((e) => e.category !== "World Championship")), "2027-07-09");
+  // Without last season's events, this season's own schedule (no year added).
+  const thisSeason = [
+    { category: "Championship", code: "GBCMP", end: "2027-04-21" },
+    { category: "World Championship", code: "FTCCMP1", start: "2027-04-28" },
+  ];
+  assert.equal(teamCutoff(null, thisSeason), "2027-04-21");
+  assert.equal(teamCutoff([], thisSeason), "2027-04-21");
+  // Last season wins when both are there.
+  assert.equal(teamCutoff(lastSeason, thisSeason), "2027-04-22");
+  // Nothing to go on: no cutoff.
+  assert.equal(teamCutoff(), null);
+  assert.equal(teamCutoff(null, [{ category: "Qualifier", end: "2027-01-01" }]), null);
+  // activeTeams takes the cutoff it's given.
+  const teams = [{ number: 1, events: ["A"] }, { number: 2, rookieYear: 2026 }];
+  assert.deepEqual(activeTeams(teams, { season: 2026, cutoff: "2027-04-22", today: "2027-04-23" }).map((t) => t.number), [1]);
+  assert.deepEqual(activeTeams(teams, { season: 2026, cutoff: "2027-04-22", today: "2027-04-22" }).map((t) => t.number), [1, 2]);
+});
+
+test("activeTeams keeps a region's teams past the cutoff until its own championship is over", () => {
+  // Israel's championship runs after Worlds; the UK's is done before the cutoff.
+  const events = [
+    { region: "GB", category: "Championship", code: "GBCMP", status: "completed" },
+    { region: "IL", category: "Qualifier", code: "ILQ", status: "completed" },
+    { region: "IL", category: "Championship", code: "ILCMP", status: "upcoming" },
+    { region: "IL", category: "Championship", code: "ILCMPD1", division: "ILCMP", status: "upcoming" },
+  ];
+  const teams = [
+    { number: 1, region: "GB", events: ["GBCMP"] }, // played
+    { number: 2, region: "GB", rookieYear: 2026 }, // never played: dropped after the cutoff
+    { number: 3, region: "IL", rookieYear: 2026 }, // hasn't played, but Israel's season isn't over
+    { number: 4, region: "IL", events: ["ILQ"] }, // played
+  ];
+  const opts = { events, season: 2026, cutoff: "2027-04-22", today: "2027-06-01" };
+  assert.deepEqual(activeTeams(teams, opts).map((t) => t.number), [1, 3, 4]);
+  // Once Israel's championship is over, its teams that never played go too.
+  const done = events.map((e) => ({ ...e, status: "completed" }));
+  assert.deepEqual(activeTeams(teams, { ...opts, events: done }).map((t) => t.number), [1, 4]);
+  // A team that plays after the cutoff is shown, wherever it is.
+  const late = [...teams.slice(0, 1), { number: 2, region: "GB", events: ["GBOFF"] }];
+  assert.deepEqual(activeTeams(late, { ...opts, events: done }).map((t) => t.number), [1, 2]);
 });

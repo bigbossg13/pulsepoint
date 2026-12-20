@@ -17,7 +17,7 @@ import * as scout from "../lib/ftcscout.js";
 import * as official from "../lib/ftcevents.js";
 import { fetchEpa } from "../lib/epa.js";
 import { Geocoder, placeKey, spread } from "../lib/geocode.js";
-import { activeTeams, attendanceFromEvents, mergeEvents, mergeTeams } from "../lib/merge.js";
+import { activeTeams, attendanceFromEvents, mergeEvents, mergeTeams, teamCutoff } from "../lib/merge.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -199,8 +199,11 @@ if (!args["no-epa"] && events.length) {
 // registrations are likely active early in this season, and stand in for
 // teams in regions that haven't started playing yet.
 const lastSeasonPath = join(args.out, `${season - 1}.json`);
-const lastSeason = existsSync(lastSeasonPath) ? JSON.parse(readFileSync(lastSeasonPath, "utf8")).teams : null;
-const teams = activeTeams(merged, { events, season, lastSeason });
+const lastSeasonData = existsSync(lastSeasonPath) ? JSON.parse(readFileSync(lastSeasonPath, "utf8")) : null;
+const lastSeason = lastSeasonData?.teams ?? null;
+const cutoff = teamCutoff(lastSeasonData?.events, events);
+log(cutoff ? `Teams that haven't played are shown until ${cutoff}.` : "No regional championships to set a cutoff by yet; keeping teams that haven't played.");
+const teams = activeTeams(merged, { events, season, lastSeason, cutoff });
 const fromLastSeason = teams.filter((t) => t.lastSeasonOnly).length;
 const droppedTeams = merged.length - (teams.length - fromLastSeason);
 if (droppedTeams) log(`Dropped ${droppedTeams} registered teams that look inactive this season.`);

@@ -30,7 +30,7 @@ and events at their venue address, using OpenStreetMap
 - Championship panel: the events that send teams to it.
 - A 3D globe view (the button at the bottom right): the same dots, filters and selection on a spinnable globe, with links drawn as great-circle arcs. It uses MapLibre GL, which is only downloaded when the globe is first opened, and needs WebGL.
 - A season selector and shareable URLs (`#season=2025&team=12345`, `#event=USCAFFS`, `#country=USA&state=CA`, `&view=globe`).
-- Regions whose season starts later (South Africa plays from January) keep last season's teams on the map, marked as such, until half of the region's events are done; then only teams that have played remain.
+- Teams that haven't played yet stay on the map until April 25 of the season's second year, when the last regional championships are over; after that only teams that have played remain. Regions whose season starts later (South Africa plays from January) also keep last season's not-yet-registered teams, marked as such, until half of the region's events are done.
 - Light and dark themes, and a mobile layout.
 
 ## Running locally

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeTeams, attendanceFromEvents, eventCategory, eventStatus, mergeEvents, mergeTeams } from "../lib/merge.js";
+import { activeTeams, attendanceFromEvents, teamCutoff, eventCategory, eventStatus, mergeEvents, mergeTeams } from "../lib/merge.js";
 import { Geocoder, spread } from "../lib/geocode.js";
 
 const scoutEvents = [
@@ -115,55 +115,56 @@ test("Chinese Taipei is geocoded as Taiwan, restricted to Taiwan", async () => {
   assert.deepEqual(calls.at(-1), { q: "1 Main Rd, Taipei, Taiwan", countrycodes: "tw" });
 });
 
-test("activeTeams keeps returning teams and rookies early, only competitors late", () => {
+test("activeTeams keeps returning teams and rookies until the April 25 cutoff, then only competitors", () => {
   const teams = [
     { number: 1, events: ["A"] },              // on a roster
     { number: 2, rookieYear: 2026 },           // rookie
     { number: 3, rookieYear: 2015 },           // competed last season
     { number: 4, rookieYear: 2010 },           // long inactive
   ];
-  const early = [{ status: "completed" }, { status: "upcoming" }, { status: "upcoming" }];
-  const late = [{ status: "completed" }, { status: "completed" }, { status: "upcoming" }];
   const last = [{ number: 3 }];
   const nums = (ts) => ts.map((t) => t.number);
-  assert.deepEqual(nums(activeTeams(teams, { events: early, season: 2026, lastSeason: last })), [1, 2, 3]);
-  assert.deepEqual(nums(activeTeams(teams, { events: late, season: 2026, lastSeason: last })), [1]);
-  assert.deepEqual(nums(activeTeams(teams, { events: early, season: 2026 })), [1, 2, 3, 4]);
-  assert.deepEqual(nums(activeTeams([{ number: 5 }], { events: late, season: 2026 })), [5]);
+  assert.equal(teamCutoff(2026), "2027-04-25");
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, today: "2026-12-20" })), [1, 2, 3]);
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, today: "2027-04-25" })), [1, 2, 3]);
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, lastSeason: last, today: "2027-04-26" })), [1]);
+  assert.deepEqual(nums(activeTeams(teams, { season: 2026, today: "2026-12-20" })), [1, 2, 3, 4]);
+  assert.deepEqual(nums(activeTeams([{ number: 5 }], { season: 2026, today: "2027-05-01" })), [5]);
 });
 
-test("activeTeams judges each region on its own events and carries last season's teams into regions yet to start", () => {
+test("activeTeams carries last season's teams into regions yet to start, until the cutoff", () => {
   // The US is well into its season; South Africa has only held a kickoff.
   const events = [
-    { region: "USCA", status: "completed" },
-    { region: "USCA", status: "completed" },
-    { region: "USCA", status: "upcoming" },
-    { region: "ZA", status: "completed" },
-    { region: "ZA", status: "upcoming" },
-    { region: "ZA", status: "upcoming" },
+    { region: "USCA", country: "USA", status: "completed" },
+    { region: "USCA", country: "USA", status: "completed" },
+    { region: "USCA", country: "USA", status: "upcoming" },
+    { region: "ZA", country: "South Africa", status: "completed" },
+    { region: "ZA", country: "South Africa", status: "upcoming" },
+    { region: "ZA", country: "South Africa", status: "upcoming" },
   ];
   const teams = [
     { number: 1, region: "USCA", events: ["A"] }, // played
-    { number: 2, region: "USCA", rookieYear: 2015 }, // returning, but its region is late and it hasn't played
-    { number: 3, region: "ZA", rookieYear: 2018 }, // registered again, region not started
+    { number: 2, region: "USCA", rookieYear: 2015 }, // returning, hasn't played yet: kept until the cutoff
+    { number: 3, region: "ZA", rookieYear: 2018 }, // registered again
   ];
   const lastSeason = [
     { number: 2, region: "USCA" },
     { number: 3, region: "ZA", stats: { tot: { v: 10 } } },
     { number: 4, region: "ZA", name: "Not registered yet", stats: { tot: { v: 20 } }, epa: { tot: { v: 30 } }, events: ["ZAQ"], loc: [0, 0] },
-    { number: 5, region: "USCA", name: "Gone quiet" }, // region is late: not carried
+    { number: 5, region: "USCA", name: "Gone quiet" }, // its region is under way: not carried
     { number: 6, region: "USTX", country: "USA" }, // region retired, its country plays on: not carried
     { number: 7, region: "NG", country: "Nigeria" }, // no events scheduled in Nigeria yet: carried
   ];
-  const events2 = events.map((e) => ({ ...e, country: e.region === "ZA" ? "South Africa" : "USA" }));
-  const out = activeTeams(teams, { events: events2, season: 2026, lastSeason });
-  assert.deepEqual(out.map((t) => t.number), [1, 3, 4, 7]);
+  const today = "2026-12-20";
+  const out = activeTeams(teams, { events, season: 2026, lastSeason, today });
+  assert.deepEqual(out.map((t) => t.number), [1, 2, 3, 4, 7]);
   // Carried teams have none of last season's results, and say where they came from.
-  assert.deepEqual(out[2], { number: 4, region: "ZA", name: "Not registered yet", events: [], lastSeasonOnly: true });
-  assert.equal(out[1].lastSeasonOnly, undefined);
+  assert.deepEqual(out[3], { number: 4, region: "ZA", name: "Not registered yet", events: [], lastSeasonOnly: true });
+  assert.equal(out[2].lastSeasonOnly, undefined);
 
-  // Once South Africa is under way, only its teams that have played stay.
-  const later = events2.map((e) => (e.region === "ZA" ? { ...e, status: "completed" } : e));
-  const zaPlayed = [...teams.slice(0, 2), { number: 3, region: "ZA", events: ["ZAQ"] }];
-  assert.deepEqual(activeTeams(zaPlayed, { events: later, season: 2026, lastSeason }).map((t) => t.number), [1, 3, 7]);
+  // Once South Africa is under way, its carried teams go; registered ones stay until the cutoff.
+  const later = events.map((e) => (e.region === "ZA" ? { ...e, status: "completed" } : e));
+  assert.deepEqual(activeTeams(teams, { events: later, season: 2026, lastSeason, today }).map((t) => t.number), [1, 2, 3, 7]);
+  // After the cutoff only teams that played remain, and nothing is carried.
+  assert.deepEqual(activeTeams(teams, { events: later, season: 2026, lastSeason, today: "2027-04-26" }).map((t) => t.number), [1]);
 });

@@ -201,8 +201,8 @@ if (!args["no-epa"] && events.length) {
 const lastSeasonPath = join(args.out, `${season - 1}.json`);
 const lastSeasonData = existsSync(lastSeasonPath) ? JSON.parse(readFileSync(lastSeasonPath, "utf8")) : null;
 const lastSeason = lastSeasonData?.teams ?? null;
-const cutoff = teamCutoff(season, lastSeasonData?.events);
-log(`Teams that haven't played are shown until ${cutoff}.`);
+const cutoff = teamCutoff(lastSeasonData?.events, events);
+log(cutoff ? `Teams that haven't played are shown until ${cutoff}.` : "No regional championships to set a cutoff by yet; keeping teams that haven't played.");
 const teams = activeTeams(merged, { events, season, lastSeason, cutoff });
 const fromLastSeason = teams.filter((t) => t.lastSeasonOnly).length;
 const droppedTeams = merged.length - (teams.length - fromLastSeason);

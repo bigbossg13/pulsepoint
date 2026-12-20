@@ -201,10 +201,10 @@ if (!args["no-epa"] && events.length) {
 const lastSeasonPath = join(args.out, `${season - 1}.json`);
 const lastSeason = existsSync(lastSeasonPath) ? JSON.parse(readFileSync(lastSeasonPath, "utf8")).teams : null;
 const teams = activeTeams(merged, { events, season, lastSeason });
-const carriedTeams = teams.filter((t) => t.lastSeasonOnly).length;
-const droppedTeams = merged.length - (teams.length - carriedTeams);
+const fromLastSeason = teams.filter((t) => t.lastSeasonOnly).length;
+const droppedTeams = merged.length - (teams.length - fromLastSeason);
 if (droppedTeams) log(`Dropped ${droppedTeams} registered teams that look inactive this season.`);
-if (carriedTeams) log(`Carried ${carriedTeams} of last season's teams into regions that haven't started playing yet.`);
+if (fromLastSeason) log(`Carried ${fromLastSeason} of last season's teams into regions that haven't started playing yet.`);
 
 const geocoder = new Geocoder({ cachePath: join(root, "data", "geocache.json"), limit: geocodeLimit });
 log(`Geocoding ${teams.length} teams and ${events.length} events (cache: ${Object.keys(geocoder.cache).length})…`);

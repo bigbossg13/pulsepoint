@@ -1,0 +1,9 @@
+{
+  "_note": "Fixes for typos in the official listings, applied before geocoding. Keyed by season, then event code or team number. Each entry overrides those fields.",
+  "events": {
+    "2026": {
+      "USARLRAN": { "state": "NC", "_why": "Listed as ND, but the venue is in Raleigh, North Carolina (and the event name says so)." }
+    }
+  },
+  "teams": {}
+}

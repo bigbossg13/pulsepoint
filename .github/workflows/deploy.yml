@@ -4,8 +4,8 @@
 # - Scheduled (every 6 hours) and manual runs rebuild all data.
 # - Pushes that only change the site (public/, docs, workflows) reuse the data
 #   already published on the live site, so they deploy in a couple of minutes.
-# - Pushes that change the data pipeline (lib/, scripts/, package files)
-#   rebuild the data.
+# - Pushes that change the data pipeline (lib/, scripts/, package files,
+#   data/corrections.json) rebuild the data.
 # - Rebuilds start from the live data, so anything FTCScout fails to return
 #   keeps its last known value, and a finished season isn't rebuilt at all.
 name: Build data & deploy
@@ -51,7 +51,7 @@ jobs:
           mode=full
           if [ "${{ github.event_name }}" = "push" ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$' \
              && git cat-file -e "$BEFORE" 2>/dev/null \
-             && ! git diff --name-only "$BEFORE" "${{ github.sha }}" | grep -qE '^(lib/|scripts/|package(-lock)?\.json$)'; then
+             && ! git diff --name-only "$BEFORE" "${{ github.sha }}" | grep -qE '^(lib/|scripts/|package(-lock)?\.json$|data/corrections\.json$)'; then
             mode=reuse
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"

@@ -17,6 +17,7 @@ import * as scout from "../lib/ftcscout.js";
 import * as official from "../lib/ftcevents.js";
 import { fetchEpa } from "../lib/epa.js";
 import { Geocoder, placeKey, spread } from "../lib/geocode.js";
+import { applyCorrections } from "../lib/corrections.js";
 import { activeTeams, attendanceFromEvents, mergeEvents, mergeTeams, teamCutoff } from "../lib/merge.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -132,6 +133,12 @@ if (!officialEvents && !officialTeams && !scoutEvents) {
 
 const merged = mergeTeams({ scoutTeams: scoutTeams ?? [], officialTeams: officialTeams ?? [], attendance });
 const events = mergeEvents({ scoutEvents: scoutEvents ?? [], officialEvents: officialEvents ?? [] });
+const correctionsPath = join(root, "data", "corrections.json");
+const corrections = existsSync(correctionsPath) ? JSON.parse(readFileSync(correctionsPath, "utf8")) : {};
+const fixedEvents = applyCorrections(events, corrections.events, season, (e) => e.code);
+if (fixedEvents.length) log(`Corrected listing typos for events ${fixedEvents.join(", ")}.`);
+const fixedTeams = applyCorrections(merged, corrections.teams, season, (t) => String(t.number));
+if (fixedTeams.length) log(`Corrected listing typos for teams ${fixedTeams.join(", ")}.`);
 
 // Keep what the last run knew about teams FTCScout couldn't return this time.
 const previousTeams = new Map((previous?.teams ?? []).map((t) => [t.number, t]));

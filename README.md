@@ -18,6 +18,10 @@ event's teams and their EPA, so a season takes about 40 requests. Pass
 Neither API publishes coordinates, so teams are geocoded at the city level
 and events at their venue address, using OpenStreetMap
 [Nominatim](https://nominatim.org/). Results are cached in `data/geocache.json`.
+When an official listing has a typo that sends a pin to the wrong place (say,
+an event in Raleigh, NC listed with state "ND"), add a fix to
+`data/corrections.json`, keyed by season and event code or team number; it is
+applied before geocoding.
 
 ## Features
 
@@ -78,6 +82,7 @@ lib/ftcevents.js     FTC Events API client (basic auth)
 lib/epa.js           EPA + advancement client (ftcscout.mmathijs.nl)
 lib/merge.js         merges both sources into one dataset
 lib/geocode.js       cached Nominatim geocoder
+lib/corrections.js   applies data/corrections.json (listing typos)
 scripts/build-data.js  builds public/data/<season>.json
 public/              the static site (Leaflet + markercluster)
 public/globe.js      the 3D globe view (MapLibre GL, lazy-loaded)

@@ -357,6 +357,7 @@ kbd {
   padding: 6px 10px;
 }
 .leaflet-tooltip-top::before { border-top-color: var(--ink); }
+.tip-meta { opacity: 0.75; }
 .leaflet-control-attribution { background: color-mix(in srgb, var(--panel) 80%, transparent) !important; color: var(--muted); font-size: 11px; }
 .leaflet-control-attribution a { color: var(--accent-ink); }
 
@@ -478,6 +479,7 @@ kbd {
   color: var(--muted);
 }
 .legend .keys span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .keys.bare { border: 0; padding: 0; }
 
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 .diamond { width: 10px; height: 10px; transform: rotate(45deg); border-radius: 2px; display: inline-block; flex: none; }
@@ -512,6 +514,7 @@ kbd {
   overflow-wrap: anywhere;
 }
 .details .sub { font-size: 14px; color: var(--muted); }
+.details p.sub { margin: 0; }
 .icon-btn {
   display: inline-flex;
   align-items: center;

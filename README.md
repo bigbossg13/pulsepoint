@@ -84,8 +84,10 @@ lib/merge.js         merges both sources into one dataset
 lib/geocode.js       cached Nominatim geocoder
 lib/corrections.js   applies data/corrections.json (listing typos)
 scripts/build-data.js  builds public/data/<season>.json
+scripts/stamp-assets.js  versions asset URLs on deploy, so caches never mix releases
 public/              the static site (Leaflet + markercluster)
-public/globe.js      the 3D globe view (MapLibre GL, lazy-loaded)
+public/app.js        map, filters, selection and URL state
+public/js/           views and helpers app.js uses (details card, search, 3D globe…)
 server.js            local static server
 ```
 

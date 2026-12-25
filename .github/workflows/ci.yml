@@ -16,5 +16,5 @@ jobs:
       # The tests don't load the build script or the site, so check that
       # every script at least parses.
       - name: Syntax-check scripts
-        run: for f in lib/*.js scripts/*.js public/*.js server.js; do node --check "$f"; done
+        run: for f in lib/*.js scripts/*.js public/*.js public/js/*.js server.js; do node --check "$f"; done
       - run: npm test

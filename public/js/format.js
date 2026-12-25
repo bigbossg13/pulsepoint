@@ -19,6 +19,12 @@ export function dateRange(e) {
   return !e.end || e.end === e.start ? day(e.start) : `${day(e.start)} – ${day(e.end)}`;
 }
 
+// A rank as a share of the field: 92 of 8,308 is the top "1.1%".
+export function topShare(rank, of) {
+  const pct = (rank / of) * 100;
+  return `${pct >= 10 ? Math.round(pct) : Math.max(0.1, pct).toFixed(1)}%`;
+}
+
 // Sorts events by start date, undated ones first.
 export const byDate = (a, b) => (a.start ?? "").localeCompare(b.start ?? "");
 

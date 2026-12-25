@@ -25,7 +25,7 @@ import { byDate, dateRange, esc, plural, seasonLabel } from "./js/format.js";
 import { savedEvents, savedTeams, toggleSaved } from "./js/saved.js";
 import { setupSearch } from "./js/search.js";
 import { byRank, eventSaved, hasPlayed, lookup, metric, rating, selectedTeams, setData, state, teamSaved } from "./js/state.js";
-import { colorFor, colors, css, darkQuery, isDark, isPhone, paletteVersion, prefs, resetPalette } from "./js/theme.js";
+import { colorFor, colors, css, darkQuery, inkOn, isDark, isPhone, paletteVersion, prefs, resetPalette } from "./js/theme.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -79,8 +79,9 @@ const teamLayer = L.markerClusterGroup({
     const avg = buckets.length ? Math.round(buckets.reduce((a, b) => a + b, 0) / buckets.length) : -1;
     const n = cluster.getChildCount();
     const size = n < 10 ? 28 : n < 100 ? 34 : n < 1000 ? 42 : 50;
+    const fill = colorFor(avg);
     return L.divIcon({
-      html: `<div class="team-cluster${saved}" style="width:${size}px;height:${size}px;background:${colorFor(avg)}">${n}</div>`,
+      html: `<div class="team-cluster${saved}" style="width:${size}px;height:${size}px;background:${fill};color:${inkOn(fill)}">${n}</div>`,
       className: "",
       iconSize: [size, size],
     });
@@ -129,7 +130,7 @@ async function loadSeason(season) {
   setData(season, data);
   // A season without EPA can't be colored by it.
   if (state.filters.colorBy === "epa" && !state.ctx.ranked.epa) setColorBy("opr");
-  $("color-by").querySelector('[data-color="epa"]').disabled = !state.ctx.ranked.epa;
+  else setColorBy(state.filters.colorBy); // which colors are offered depends on the season
   populateLocations();
   buildMarkers();
   renderAll();
@@ -266,6 +267,7 @@ function renderAll({ teams: relayoutTeams = true, events: relayoutEvents = true 
   renderLegend(mode);
   renderSummary(teamMarkers.length, eventMarkers.length);
   renderLinks();
+  renderFilterCount();
   if (state.selected?.kind === "near") renderDetails({ refresh: true }); // it follows the event filters
   writeHash();
 }
@@ -291,6 +293,8 @@ function renderSelection(previous) {
   renderLinks();
 }
 
+// The key to the map, which is also where its colors and event statuses are
+// picked.
 function renderLegend(mode) {
   const f = state.filters;
   const el = $("legend");
@@ -300,25 +304,37 @@ function renderLegend(mode) {
   }
   const buckets = (mode.short ?? mode.buckets).map((label, i) => ({ label, i })).filter((b) => b.label);
   const cols = `grid-template-columns:repeat(${buckets.length},minmax(0,1fr))`;
+  const about = [mode.about, f.colorBy !== "none" && "Numbered circles show their teams' average."].filter(Boolean).join(" ");
   const teams = f.showTeams
-    ? `<div class="bar" style="${cols}">${buckets.map((b) => `<span style="background:${colorFor(b.i)}"></span>`).join("")}</div>
-       <div class="labels" style="${cols}">${buckets.map((b) => `<span>${esc(b.label)}</span>`).join("")}</div>`
+    ? `<div class="segmented" role="group" aria-label="Color teams by">${mainColors().map(colorButton).join("")}</div>
+       <div class="bar" style="${cols}">${buckets.map((b) => `<span style="background:${colorFor(b.i)}"></span>`).join("")}</div>
+       <div class="labels" style="${cols}">${buckets.map((b) => `<span>${esc(b.label)}</span>`).join("")}</div>
+       <p>${about}${mode.none ? ` <span class="none"><i class="dot" style="background:${colorFor(-1)}"></i> ${esc(mode.none)}</span>` : ""}</p>`
     : "";
-  const keys = [
-    f.showTeams && mode.none ? `<span><i class="dot" style="background:${colorFor(-1)}"></i>${esc(mode.none)}</span>` : "",
-    ...(f.showEvents ? STATUSES.map(([s, label]) => `<span><i class="diamond ${s}"></i>${label}</span>`) : []),
-  ].join("");
-  const title = f.showTeams ? (mode.legendTitle ?? mode.title) : "Events";
-  const hint = f.showTeams && f.colorBy !== "none" ? `<span class="hint">Clusters show the average</span>` : "";
+  const statuses = f.showEvents
+    ? STATUSES.filter(([s]) => state.data.events.some((e) => e.status === s)).map(
+        ([s, label]) =>
+          `<button type="button" class="chip" data-status="${s}" aria-pressed="${f.statuses.has(s)}" title="Show or hide on the map"><i class="diamond ${s}"></i>${label}</button>`,
+      )
+    : [];
   // The legend starts open on a first desktop visit, then remembers the choice.
   const saved = prefs.get("legend");
   const open = el.querySelector("details")?.open ?? (saved ? saved === "open" : !isPhone());
-  el.innerHTML = `<details ${open ? "open" : ""}><summary>${esc(title)}${hint}</summary>${teams}${
-    keys ? `<div class="keys${f.showTeams ? "" : " bare"}">${keys}</div>` : ""
+  // It's redrawn by its own buttons, so keep the keyboard's place.
+  const focused = el.contains(document.activeElement) && document.activeElement.closest("[data-color], [data-status]")?.dataset;
+  el.innerHTML = `<details ${open ? "open" : ""}><summary>${esc(f.showTeams ? (mode.legendTitle ?? mode.title) : "Events")}</summary>${teams}${
+    statuses.length ? `<div class="chips${f.showTeams ? "" : " bare"}" role="group" aria-label="Events to show">${statuses.join("")}</div>` : ""
   }</details>`;
   el.querySelector("details").addEventListener("toggle", (e) => prefs.set("legend", e.target.open ? "open" : "closed"));
+  if (focused) el.querySelector(focused.color ? `[data-color="${focused.color}"]` : `[data-status="${focused.status}"]`)?.focus();
   el.hidden = false;
 }
+
+// The legend offers a rating and experience; the rest are in the filters.
+const mainColors = () => [state.ctx.ranked.epa ? "epa" : "opr", "rookie"];
+const moreColors = () => Object.keys(COLOR_MODES).filter((k) => !mainColors().includes(k) && (k !== "epa" || state.ctx.ranked.epa));
+const colorButton = (key) =>
+  `<button type="button" data-color="${key}" aria-pressed="${state.filters.colorBy === key}">${COLOR_MODES[key].label}</button>`;
 
 function renderSummary(teamCount, eventCount) {
   const f = state.filters;
@@ -465,6 +481,7 @@ function renderDetails({ refresh = false } = {}) {
   el.hidden = !sel;
   el.innerHTML = sel ? DETAILS[sel.kind](lookup(sel.kind, sel.id), sel.id) : "";
   setupCardInputs();
+  el.querySelector(".more-stats")?.addEventListener("toggle", (e) => prefs.set("stats", e.target.open ? "open" : "closed"));
   if (!sel || refresh) return;
   el.scrollTop = 0;
   if (isPhone()) setSidebarOpen(false);
@@ -619,7 +636,7 @@ function populateStates() {
   }
   const sel = $("state");
   sel.innerHTML = options([...states].sort(), "All");
-  sel.disabled = states.size === 0;
+  $("state-field").hidden = states.size === 0;
   if (!states.has(f.state)) f.state = "";
   sel.value = f.state;
 }
@@ -639,12 +656,41 @@ function syncFilters() {
   $("show-events").checked = f.showEvents;
   $("only-stats").checked = f.onlyStats;
   setColorBy(f.colorBy);
-  setPressed("status-filters", "status", (v) => f.statuses.has(v));
   setPressed("category-filters", "category", (v) => f.categories.has(v));
   setPressed("date-filters", "date", (v) => f.dates.preset === v);
   $("custom-dates").hidden = f.dates.preset !== "custom";
   $("date-from").value = f.dates.from;
   $("date-to").value = f.dates.to;
+}
+
+// How many of the choices in the filters panel are on.
+function renderFilterCount() {
+  const f = state.filters;
+  const usualTypes = CATEGORIES.every((c) => f.categories.has(c) === DEFAULT_CATEGORIES.includes(c));
+  const on = [f.country, f.dates.preset !== "any", !usualTypes, !f.showEvents, !f.showTeams, f.onlyStats, moreColors().includes(f.colorBy)];
+  const n = on.filter(Boolean).length;
+  $("filter-count").textContent = `${n} on`;
+  $("filter-count").hidden = !n;
+  $("filters-reset").disabled = !n && f.statuses.size === STATUSES.length;
+}
+
+function resetFilters() {
+  const f = state.filters;
+  Object.assign(f, {
+    country: "",
+    showTeams: true,
+    showEvents: true,
+    onlyStats: false,
+    statuses: new Set(STATUSES.map(([s]) => s)),
+    categories: new Set(DEFAULT_CATEGORIES),
+    dates: readDates(null),
+  });
+  if (moreColors().includes(f.colorBy)) f.colorBy = mainColors()[0];
+  $("country").value = "";
+  populateStates();
+  syncFilters();
+  renderAll();
+  renderDetails({ refresh: true });
 }
 
 function setPressed(id, attr, on) {
@@ -689,18 +735,23 @@ function setupFilters() {
   checkbox("show-events", "showEvents", { teams: false });
   checkbox("only-stats", "onlyStats", { events: false });
 
-  $("color-by").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-color]");
-    if (!btn || btn.disabled) return;
-    setColorBy(btn.dataset.color);
-    renderAll({ teams: false, events: false });
-    renderDetails({ refresh: true }); // lists and badges follow the chosen rating
-  });
+  // The colors in the legend and the filters. Pressing a chosen extra color
+  // goes back to the usual one.
+  for (const id of ["legend", "more-colors"]) {
+    $(id).addEventListener("click", (e) => {
+      const key = e.target.closest("[data-color]")?.dataset.color;
+      if (!key) return;
+      setColorBy(key === f.colorBy ? mainColors()[0] : key);
+      renderAll({ teams: false, events: false });
+      renderDetails({ refresh: true }); // lists and badges follow the chosen rating
+    });
+  }
+  setupToggles($("legend"), "status", () => f.statuses);
 
-  $("status-filters").innerHTML = STATUSES.map(
-    ([s, label]) => `<button type="button" class="chip" data-status="${s}" aria-pressed="true"><i class="diamond ${s}"></i>${label}</button>`,
-  ).join("");
-  setupToggles($("status-filters"), "status", () => f.statuses);
+  // The panel starts folded, then remembers how it was left.
+  $("filters").open = prefs.get("filters") === "open";
+  $("filters").addEventListener("toggle", (e) => prefs.set("filters", e.target.open ? "open" : "closed"));
+  $("filters-reset").addEventListener("click", resetFilters);
 
   $("category-filters").innerHTML = CATEGORIES.map(
     (c) => `<button type="button" class="tag" data-category="${esc(c)}" aria-pressed="${f.categories.has(c)}">${esc(c)}</button>`,
@@ -756,7 +807,7 @@ async function changeSeason(season) {
 
 function setColorBy(key) {
   state.filters.colorBy = key;
-  setPressed("color-by", "color", (v) => v === key);
+  $("more-colors").innerHTML = moreColors().map(colorButton).join("");
 }
 
 function setSidebarOpen(open) {

@@ -33,6 +33,16 @@ export function resetPalette() {
 // A color bucket (see COLOR_MODES) as a color; -1 is "no data".
 export const colorFor = (bucket) => (bucket < 0 ? colors().none : colors().buckets[bucket]);
 
+// Black or white, whichever reads better on a "#rrggbb" color.
+export function inkOn(color) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(color.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (light + 0.05) >= (light + 0.05) / 0.058 ? "#ffffff" : "#15171c";
+}
+
 // Per-browser preferences. Storage can be off (private windows, blocked
 // site data), in which case nothing is remembered.
 export const prefs = {

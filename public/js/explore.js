@@ -59,7 +59,7 @@ export function nearDetails(id) {
       <input id="near-city" type="search" placeholder="City name" autocomplete="off">
       <ul id="near-results" class="search-results" role="listbox" hidden></ul>
     </div>
-    ${id === "me" && near ? "" : `<button type="button" class="btn wide ${near ? "outline" : "primary"}" data-locate>Use my location</button>`}`;
+    ${id === "me" && near ? "" : `<button type="button" class="btn wide ${near ? "outline" : "brand"}" data-locate>Use my location</button>`}`;
   if (!near) {
     return `
       ${head(eyebrow("Events near me"), "Where are you?", "See upcoming events by distance.")}

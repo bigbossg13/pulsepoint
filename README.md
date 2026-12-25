@@ -27,6 +27,8 @@ applied before geocoding.
 
 - Team markers colored by season EPA or OPR world-rank percentile, or by team experience. Clusters take the average color of their teams.
 - Event markers (diamonds) for upcoming, live (pulsing) and completed events, with filters by event type.
+- One "Filters" panel, folded by default and showing how many are on: place, dates, event types, what to show, and extra color modes.
+- The legend picks the color (EPA or experience) and which event statuses to show.
 - Country and state/province filters that zoom the map to the selection.
 - Search by team number, team name, city, region, event name or event code.
 - Events near me: live and upcoming events by distance from your location (used only in the browser, never stored or put in links) or a city.
@@ -38,7 +40,7 @@ applied before geocoding.
 - Season over season: a team's world rank, as a share of the field, against last season's (added to the data by the build).
 - Upcoming events can be added to a calendar, as an .ics file or through Google Calendar.
 - Links reopen the same view: filters, colors, dates and whatever card is open.
-- Team panel: EPA and OPR with world ranks, the team's events (marked where it advanced, and to where), and links to FTCScout / FTC Events. Dashed lines connect the team to its events on the map.
+- Team panel: world rank, EPA and the change since last season, with the EPA and OPR breakdown under "More stats", the team's events (marked where it advanced, and to where), and links to FTCScout / FTC Events. Dashed lines connect the team to its events on the map.
 - Event panel: venue, dates, livestream, advancement (slots, where teams advance to, who advanced), the attending teams with advancing teams first, and the field's average rating. Lines connect the event to its teams (solid for teams that advanced) and to the event it feeds.
 - Championship panel: the events that send teams to it.
 - A 3D globe view (the button at the bottom right): the same dots, filters and selection on a spinnable globe, with links drawn as great-circle arcs. It uses MapLibre GL, which is only downloaded when the globe is first opened, and needs WebGL.

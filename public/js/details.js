@@ -6,14 +6,24 @@ import { byDate, dateRange, esc, extLink, fmt, place, plural, safeUrl, seasonLab
 import { shortName } from "./advancement.js";
 import { googleCalendarUrl } from "./calendar.js";
 import { eventSaved, metric, rating, savedFirst, state, teamSaved } from "./state.js";
-import { colorFor } from "./theme.js";
+import { colorFor, prefs } from "./theme.js";
 
 // PulseDash, the suite's pit display, opens straight onto an event (and team).
 const PIT_DISPLAY = "https://bigbossg13.github.io/pulsedash/view/";
 const pitDisplayUrl = (season, code, team) =>
   `${PIT_DISPLAY}?${new URLSearchParams({ season, event: code, ...(team ? { team } : {}) })}`;
 
-const CLOSE_BTN = `<button type="button" class="icon-btn close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`;
+const icon = (paths) =>
+  `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const iconButton = (paths, label, attrs, cls = "") =>
+  `<button type="button" class="icon-btn ${cls}" ${attrs} aria-label="${label}" title="${label}">${icon(paths)}</button>`;
+const CLOSE_BTN = iconButton('<path d="M6 6l12 12M18 6 6 18"/>', "Close", "", "close");
+const SHARE_BTN = iconButton(
+  '<path d="M10 13.5a4.5 4.5 0 0 0 6.6.4l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4l-1.4 1.4"/><path d="M14 10.5a4.5 4.5 0 0 0-6.6-.4l-2.6 2.6a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4"/>',
+  "Copy link",
+  "data-share",
+);
+const compareButton = (t) => iconButton('<path d="M4 20V10h5v10M15 20V4h5v16M2 20h20"/>', "Compare with other teams", `data-compare="${t.number}"`);
 
 export const teamName = (t) => t.name ?? `Team ${t.number}`;
 const eventName = (code) => state.eventsByCode.get(code)?.name ?? code;
@@ -28,27 +38,32 @@ export const eventUrl = (e) => `${location.origin}${location.pathname}#${new URL
 const regionLink = (code) =>
   state.regions.has(code) ? `<dt>Region</dt><dd><a href="#" data-region="${esc(code)}">${esc(state.regions.get(code).name)}</a></dd>` : "";
 
-const STAR = `<svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2l-5.6 3.1 1.2-6.3L3 9.6l6.3-.8z"/></svg>`;
 function starButton(kind, saved) {
   const label = saved ? "Remove from your teams and events" : `Save this ${kind}: pins it in the sidebar and marks it on the map`;
-  return `<button type="button" class="icon-btn star" data-star="${kind}" aria-pressed="${saved}" aria-label="${label}" title="${label}">${STAR}</button>`;
+  const star = '<path d="m12 3 2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2l-5.6 3.1 1.2-6.3L3 9.6l6.3-.8z"/>';
+  return iconButton(star, label, `data-star="${kind}" aria-pressed="${saved}"`, "star");
 }
 
-// `star` is an optional button beside the close button.
-export function head(eyebrow, title, sub, star = "") {
+// `buttons` go before the copy link and close buttons.
+export function head(eyebrow, title, sub, buttons = "") {
   return `
     <div class="head">
-      <div>
-        <span class="eyebrow">${esc(eyebrow)}</span>
-        <h2>${esc(title)}</h2>
-        <span class="sub">${esc(sub)}</span>
-      </div>
-      ${star}${CLOSE_BTN}
+      <div class="head-bar"><span class="eyebrow">${esc(eyebrow)}</span>${buttons}${SHARE_BTN}${CLOSE_BTN}</div>
+      <h2>${esc(title)}</h2>
+      <span class="sub">${esc(sub)}</span>
     </div>`;
 }
 
+// Links to other sites, in one quiet row: [url, label] pairs, skipping any
+// without a url.
+const siteLinks = (links) =>
+  `<p class="site-links">${links
+    .filter(([url]) => url)
+    .map(([url, label]) => `<a href="${esc(url)}" target="_blank" rel="noopener">${label} ↗</a>`)
+    .join("")}</p>`;
+
 export function notFound(what) {
-  return `<div class="head"><div><h2>${what} not found</h2><span class="sub">It isn't in the ${seasonLabel(state.season)} data.</span></div>${CLOSE_BTN}</div>`;
+  return head("Not found", `${what} not found`, `It isn't in the ${seasonLabel(state.season)} data.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -145,8 +160,10 @@ function lastSeasonTrend(t) {
       : nowRank / state.ctx.ranked[m] < r / of
         ? `<i class="up">▲</i> Up from the top ${was} to the top ${now}`
         : `<i class="down">▼</i> Down from the top ${was} to the top ${now}`;
-  const link = t.lastSeasonOnly ? "" : lastSeasonLink(t); // its badge has the link
-  return `<p class="trend"><strong>${change} by ${label}</strong><span>In ${seasonLabel(state.season - 1)}: ${label} ${fmt(v)}, rank #${r.toLocaleString()} of ${of.toLocaleString()}.${link}</span></p>`;
+  // A carried-over team's badge has the link already.
+  const link = t.lastSeasonOnly ? "" : `<span>${lastSeasonLink(t)}</span>`;
+  const then = `${label} ${fmt(v)}, rank #${r.toLocaleString()} of ${of.toLocaleString()} in ${seasonLabel(state.season - 1)}`;
+  return `<p class="trend"><strong title="${then}">${change} by ${label}</strong>${link}</p>`;
 }
 
 // A team carried over from last season's list: its region hasn't started
@@ -159,24 +176,32 @@ function lastSeasonBadge(t) {
   );
 }
 
-const statBox = (label, st, cls = "") =>
-  `<div class="stat ${cls}"><span class="l">${label}</span><span class="v">${fmt(st?.v)}</span><span class="r">${st?.r ? `#${st.r.toLocaleString()}` : "–"}</span></div>`;
-
-// One row of Total / Auto / Teleop / Endgame per rating the team has; the
-// primary rating first.
-function statGrids(t) {
+// The one number to know: the current rating's total, and what it means.
+function mainStat(t) {
   const m = metric();
-  return [m, ...Object.keys(RATINGS).filter((k) => k !== m)]
-    .filter((k) => rating(t, k)?.tot)
-    .map((k, i) => {
-      const s = rating(t, k);
-      // Components a rating doesn't break out (EPA has no endgame in some
-      // seasons) are left out; with three boxes the total spans the row.
-      const parts = [["Auto", s.auto], ["Teleop", s.dc], ["Endgame", s.eg]].filter(([, st]) => st);
-      const total = statBox(`Total ${RATINGS[k].label}`, s.tot, parts.length === 2 ? "wide" : "");
-      return `<div class="stat-grid${i ? " compact" : ""}">${total}${parts.map(([l, st]) => statBox(l, st)).join("")}</div>`;
-    })
-    .join("");
+  const total = rating(t, m)?.tot;
+  if (!total) return "";
+  const { label, about } = RATINGS[m];
+  return `<div class="main-stat"><span class="v">${fmt(total.v)}</span><span class="l"><strong>${label}</strong>${about}</span></div>`;
+}
+
+// Every rating the team has, by part of the match, folded away until asked for.
+function moreStats(t) {
+  const m = metric();
+  const keys = [m, ...Object.keys(RATINGS).filter((k) => k !== m)].filter((k) => rating(t, k)?.tot);
+  if (!keys.length) return "";
+  const cell = (st) => `<td>${st ? `${fmt(st.v)}<span>${st.r ? `#${st.r.toLocaleString()}` : "–"}</span>` : "–"}</td>`;
+  // Parts no rating breaks out (EPA has no endgame in some seasons) are left out.
+  const rows = [["Total", "tot"], ["Auto", "auto"], ["Teleop", "dc"], ["Endgame", "eg"]]
+    .filter(([, part]) => keys.some((k) => rating(t, k)[part]))
+    .map(([name, part]) => `<tr><th scope="row">${name}</th>${keys.map((k) => cell(rating(t, k)[part])).join("")}</tr>`);
+  const other = keys.filter((k) => k !== m).map((k) => note(`${RATINGS[k].label}: ${RATINGS[k].about}.`));
+  return `
+    <details class="more-stats"${prefs.get("stats") === "open" ? " open" : ""}>
+      <summary>More stats</summary>
+      <table><thead><tr><td></td>${keys.map((k) => `<th scope="col">${RATINGS[k].label}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>
+      ${other.join("")}
+    </details>`;
 }
 
 export function teamDetails(t) {
@@ -216,21 +241,23 @@ export function teamDetails(t) {
     : "";
 
   return `
-    ${head(`Team ${t.number}`, teamName(t), sub, starButton("team", teamSaved(t)))}
+    ${head(`Team ${t.number}`, teamName(t), sub, compareButton(t) + starButton("team", teamSaved(t)))}
     ${rankBadge(t)}
-    ${statGrids(t)}
+    ${mainStat(t)}
     ${lastSeasonTrend(t)}
+    ${moreStats(t)}
     ${advBadge}
     ${extra.length ? `<dl class="kv">${extra.join("")}</dl>` : ""}
     <h3>This season's events</h3>
     ${events.length ? list(events.map((e) => eventRow(e, advNote(e)))) : note("No events found yet.")}
     <div class="actions">
-      <button type="button" class="btn wide outline" data-compare="${t.number}">Compare with other teams</button>
       ${pitEvent ? extLink("brand", pitDisplayUrl(season, pitEvent.code, t.number), `Pit display for ${pitEvent.name}`) : ""}
-      ${extLink("primary", `https://ftcscout.org/teams/${t.number}?season=${season}`, "Open in FTCScout")}
-      ${extLink("outline", `https://ftcscout.mmathijs.nl/teams/${t.number}?season=${season}`, "EPA")}
-      ${extLink("outline", `https://ftc-events.firstinspires.org/${season}/team/${t.number}`, "FTC Events")}
-      ${safeUrl(t.website) ? extLink("link", safeUrl(t.website), "Team website") : ""}
+      ${siteLinks([
+        [`https://ftcscout.org/teams/${t.number}?season=${season}`, "FTCScout"],
+        [`https://ftcscout.mmathijs.nl/teams/${t.number}?season=${season}`, "EPA"],
+        [`https://ftc-events.firstinspires.org/${season}/team/${t.number}`, "FTC Events"],
+        [safeUrl(t.website), "Team website"],
+      ])}
     </div>`;
 }
 
@@ -322,6 +349,8 @@ export function eventDetails(e) {
     return from ? advancedTag(`From ${from.name}`) : "";
   };
   const code = encodeURIComponent(e.code);
+  const stream = safeUrl(e.liveStream);
+  const upcoming = e.status === "upcoming" && e.start;
   return `
     ${head(`${e.category} · ${e.code}`, e.name, dateRange(e), starButton("event", eventSaved(e)))}
     ${badge(
@@ -340,14 +369,14 @@ export function eventDetails(e) {
     ${teams.length ? list(teams.map((t) => teamRow(t, teamTag(t))), true) : note("Team list not published yet.")}
     <div class="actions">
       ${e.status !== "completed" ? extLink("brand", pitDisplayUrl(season, e.code), "Open the pit display") : ""}
-      ${
-        e.status === "upcoming" && e.start
-          ? `<button type="button" class="btn outline" data-calendar="${esc(e.code)}">Add to calendar</button>${extLink("outline", googleCalendarUrl(e, eventUrl(e)), "Google Calendar")}`
-          : ""
-      }
-      ${extLink("primary", `https://ftcscout.org/events/${season}/${code}`, "Open in FTCScout")}
-      ${extLink("outline", `https://ftc-events.firstinspires.org/${season}/${code}`, "FTC Events")}
-      ${safeUrl(e.liveStream) ? extLink("link", safeUrl(e.liveStream), "Watch the livestream") : ""}
-      ${safeUrl(e.website) ? extLink("link", safeUrl(e.website), "Event website") : ""}
+      ${stream && e.status === "ongoing" ? extLink("wide outline", stream, "Watch the livestream") : ""}
+      ${upcoming ? `<button type="button" class="btn wide outline" data-calendar="${esc(e.code)}">Add to calendar</button>` : ""}
+      ${siteLinks([
+        [upcoming && googleCalendarUrl(e, eventUrl(e)), "Google Calendar"],
+        [e.status !== "ongoing" && stream, "Livestream"],
+        [`https://ftcscout.org/events/${season}/${code}`, "FTCScout"],
+        [`https://ftc-events.firstinspires.org/${season}/${code}`, "FTC Events"],
+        [safeUrl(e.website), "Event website"],
+      ])}
     </div>`;
 }

@@ -24,8 +24,8 @@ export const DEFAULT_CATEGORIES = CATEGORIES.filter((c) => c !== "Other");
 // Ratings a team can be ranked by: FTCScout's OPR, and EPA from the
 // ftcscout.mmathijs.nl mirror. Each is { tot, auto, dc, eg: { v, r }, count }.
 export const RATINGS = {
-  epa: { label: "EPA", of: (t) => t.epa },
-  opr: { label: "OPR", of: (t) => t.stats },
+  epa: { label: "EPA", of: (t) => t.epa, about: "the points a team typically adds to a match" },
+  opr: { label: "OPR", of: (t) => t.stats, about: "a similar estimate, worked out from alliance scores" },
 };
 
 export function rankBucket(rank, ranked) {
@@ -43,6 +43,8 @@ export function rankBucket(rank, ranked) {
 // fit the narrow legend, with the unit said once in `legendTitle`. `ctx` is
 // { season, ranked: { epa, opr } } (how many teams each rating ranks).
 const rankMode = (key) => ({
+  label: RATINGS[key].label,
+  about: `${RATINGS[key].label}: ${RATINGS[key].about}.`,
   title: `Season ${RATINGS[key].label}, world rank`,
   buckets: ["Bottom 50%", "Top 50%", "Top 25%", "Top 10%", "Top 5%", "Top 1%"],
   short: ["<50%", "50%", "25%", "10%", "5%", "1%"],
@@ -55,6 +57,7 @@ export const COLOR_MODES = {
   epa: rankMode("epa"),
   opr: rankMode("opr"),
   rookie: {
+    label: "Experience",
     title: "Team experience",
     buckets: ["10+ seasons", "6–9 seasons", "3–5 seasons", "2 seasons", "", "Rookie"],
     short: ["10+", "6–9", "3–5", "2", "", "Rookie"],
@@ -71,6 +74,7 @@ export const COLOR_MODES = {
     },
   },
   none: {
+    label: "Plain",
     title: "Teams",
     buckets: ["", "", "Team", "", "", ""],
     none: null,

@@ -1,9 +1,11 @@
-// HTML for the details card (team, event or city) and the map tooltips.
-// Rows carry data-team / data-event, which app.js turns into selections.
+// HTML for the details card (team, event or city) and the map tooltips; the
+// other cards are in explore.js. Elements carry data attributes (data-team,
+// data-event, data-star…), which app.js turns into actions.
 import { COLOR_MODES, RATINGS, statusLabel } from "./config.js";
-import { byDate, dateRange, esc, extLink, fmt, place, plural, safeUrl, seasonLabel } from "./format.js";
+import { byDate, dateRange, esc, extLink, fmt, place, plural, safeUrl, seasonLabel, topShare } from "./format.js";
 import { shortName } from "./advancement.js";
-import { byRank, metric, rating, state } from "./state.js";
+import { googleCalendarUrl } from "./calendar.js";
+import { eventSaved, metric, rating, savedFirst, state, teamSaved } from "./state.js";
 import { colorFor } from "./theme.js";
 
 // PulseDash, the suite's pit display, opens straight onto an event (and team).
@@ -13,14 +15,27 @@ const pitDisplayUrl = (season, code, team) =>
 
 const CLOSE_BTN = `<button type="button" class="icon-btn close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`;
 
-const teamName = (t) => t.name ?? `Team ${t.number}`;
+export const teamName = (t) => t.name ?? `Team ${t.number}`;
 const eventName = (code) => state.eventsByCode.get(code)?.name ?? code;
-const note = (text) => `<p class="sub">${text}</p>`;
+export const note = (text) => `<p class="sub">${text}</p>`;
 const advancedTag = (text = "Advanced") => `<span class="adv-tag">${esc(text)}</span>`;
-const badge = (marker, html, cls = "none") => `<div class="rank-badge${cls ? ` ${cls}` : ""}">${marker}<span>${html}</span></div>`;
+export const badge = (marker, html, cls = "none") => `<div class="rank-badge${cls ? ` ${cls}` : ""}">${marker}<span>${html}</span></div>`;
 const noDataDot = () => `<i class="dot" style="background:${colorFor(-1)}"></i>`;
 
-function head(eyebrow, title, sub) {
+// The page's address for an event, for calendar entries.
+export const eventUrl = (e) => `${location.origin}${location.pathname}#${new URLSearchParams({ season: state.season, event: e.code })}`;
+
+const regionLink = (code) =>
+  state.regions.has(code) ? `<dt>Region</dt><dd><a href="#" data-region="${esc(code)}">${esc(state.regions.get(code).name)}</a></dd>` : "";
+
+const STAR = `<svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2l-5.6 3.1 1.2-6.3L3 9.6l6.3-.8z"/></svg>`;
+function starButton(kind, saved) {
+  const label = saved ? "Remove from your teams and events" : `Save this ${kind}: pins it in the sidebar and marks it on the map`;
+  return `<button type="button" class="icon-btn star" data-star="${kind}" aria-pressed="${saved}" aria-label="${label}" title="${label}">${STAR}</button>`;
+}
+
+// `star` is an optional button beside the close button.
+export function head(eyebrow, title, sub, star = "") {
   return `
     <div class="head">
       <div>
@@ -28,11 +43,11 @@ function head(eyebrow, title, sub) {
         <h2>${esc(title)}</h2>
         <span class="sub">${esc(sub)}</span>
       </div>
-      ${CLOSE_BTN}
+      ${star}${CLOSE_BTN}
     </div>`;
 }
 
-function notFound(what) {
+export function notFound(what) {
   return `<div class="head"><div><h2>${what} not found</h2><span class="sub">It isn't in the ${seasonLabel(state.season)} data.</span></div>${CLOSE_BTN}</div>`;
 }
 
@@ -55,20 +70,23 @@ export function eventTooltip(e) {
 // ---------------------------------------------------------------------------
 // List rows
 
-// `extra` adds a line about the event's role for a team (e.g. "Advanced").
-function eventRow(e, extra = "") {
+const MARK = `<span class="saved-mark" title="Saved">★</span> `;
+
+// `extra` adds a line about the event's role for a team (e.g. "Advanced");
+// `num` shows at the end of the row.
+export function eventRow(e, extra = "", num = "") {
   const meta = `${esc(dateRange(e))} · ${esc(statusLabel(e.status))}`;
-  return `<li data-event="${esc(e.code)}"><i class="diamond ${e.status}"></i><span class="main"><span>${esc(e.name)}</span><span class="meta ${e.status}">${meta}</span>${extra}</span></li>`;
+  return `<li data-event="${esc(e.code)}"><i class="diamond ${e.status}"></i><span class="main"><span>${eventSaved(e) ? MARK : ""}${esc(e.name)}</span><span class="meta ${e.status}">${meta}</span>${extra}</span>${num ? `<span class="num">${num}</span>` : ""}</li>`;
 }
 
-function teamRow(t, extra = "") {
+export function teamRow(t, extra = "") {
   const m = metric();
   const r = rating(t, m)?.tot;
   const meta = `${t.number}${r ? ` · ${RATINGS[m].label} rank #${r.r.toLocaleString()}` : ""}`;
-  return `<li data-team="${t.number}"><i class="dot" style="background:${colorFor(COLOR_MODES[m].bucket(t, state.ctx))}"></i><span class="main"><span>${esc(teamName(t))}</span><span class="meta">${meta}</span>${extra}</span><span class="num">${r ? fmt(r.v) : ""}</span></li>`;
+  return `<li data-team="${t.number}"><i class="dot" style="background:${colorFor(COLOR_MODES[m].bucket(t, state.ctx))}"></i><span class="main"><span>${teamSaved(t) ? MARK : ""}${esc(teamName(t))}</span><span class="meta">${meta}</span>${extra}</span><span class="num">${r ? fmt(r.v) : ""}</span></li>`;
 }
 
-const list = (rows, scroll = false) => `<ul class="list${scroll ? " scroll" : ""}">${rows.join("")}</ul>`;
+export const list = (rows, scroll = false) => `<ul class="list${scroll ? " scroll" : ""}">${rows.join("")}</ul>`;
 
 // The sidebar's top-five list.
 export function topTeamsList(teams, m) {
@@ -81,7 +99,7 @@ export function topTeamsList(teams, m) {
 }
 
 // The mean of the current rating over the teams that have it.
-function average(teams) {
+export function average(teams) {
   const m = metric();
   const vals = teams.map((t) => rating(t, m)?.tot?.v).filter((v) => typeof v === "number");
   return vals.length ? { v: vals.reduce((a, b) => a + b, 0) / vals.length, n: vals.length, label: RATINGS[m].label } : null;
@@ -103,16 +121,41 @@ function rankBadge(t, m = metric()) {
   );
 }
 
+const lastSeasonLink = (t) => {
+  const prev = state.season - 1;
+  return state.seasons.includes(prev)
+    ? ` <a href="#season=${prev}&team=${t.number}" data-season="${prev}" data-team="${t.number}">See its ${seasonLabel(prev)} season</a>`
+    : "";
+};
+
+// How a team's standing compares with last season. Each season is a new game
+// with its own scoring, so this compares world rank, not points.
+function lastSeasonTrend(t) {
+  const m = t.last?.[metric()] ? metric() : Object.keys(RATINGS).find((k) => t.last?.[k]);
+  if (!m) return "";
+  const { v, r, of } = t.last[m];
+  const { label } = RATINGS[m];
+  const was = topShare(r, of);
+  const nowRank = rating(t, m)?.tot?.r;
+  const now = nowRank && topShare(nowRank, state.ctx.ranked[m]);
+  const change = !now
+    ? `Finished ${seasonLabel(state.season - 1)} in the top ${was}`
+    : now === was
+      ? `Level with last season, in the top ${now}`
+      : nowRank / state.ctx.ranked[m] < r / of
+        ? `<i class="up">▲</i> Up from the top ${was} to the top ${now}`
+        : `<i class="down">▼</i> Down from the top ${was} to the top ${now}`;
+  const link = t.lastSeasonOnly ? "" : lastSeasonLink(t); // its badge has the link
+  return `<p class="trend"><strong>${change} by ${label}</strong><span>In ${seasonLabel(state.season - 1)}: ${label} ${fmt(v)}, rank #${r.toLocaleString()} of ${of.toLocaleString()}.${link}</span></p>`;
+}
+
 // A team carried over from last season's list: its region hasn't started
 // this season yet, so it isn't on a roster (or registered) for it yet.
 function lastSeasonBadge(t) {
   const prev = state.season - 1;
-  const link = state.seasons.includes(prev)
-    ? ` <a href="#season=${prev}&team=${t.number}" data-season="${prev}" data-team="${t.number}">See its ${seasonLabel(prev)} season</a>`
-    : "";
   return badge(
     noDataDot(),
-    `<strong>Competed in ${seasonLabel(prev)}</strong> · not on a ${seasonLabel(state.season)} roster yet. Shown until events in its region get going.${link}`,
+    `<strong>Competed in ${seasonLabel(prev)}</strong> · not on a ${seasonLabel(state.season)} roster yet. Shown until events in its region get going.${lastSeasonLink(t)}`,
   );
 }
 
@@ -146,6 +189,7 @@ export function teamDetails(t) {
   const extra = [
     t.school && `<dt>Organization</dt><dd>${esc(t.school)}</dd>`,
     t.robotName && `<dt>Robot</dt><dd>${esc(t.robotName)}</dd>`,
+    regionLink(t.region),
   ].filter(Boolean);
 
   // Where the team advanced to from each event it advanced from.
@@ -172,14 +216,16 @@ export function teamDetails(t) {
     : "";
 
   return `
-    ${head(`Team ${t.number}`, teamName(t), sub)}
+    ${head(`Team ${t.number}`, teamName(t), sub, starButton("team", teamSaved(t)))}
     ${rankBadge(t)}
     ${statGrids(t)}
+    ${lastSeasonTrend(t)}
     ${advBadge}
     ${extra.length ? `<dl class="kv">${extra.join("")}</dl>` : ""}
     <h3>This season's events</h3>
     ${events.length ? list(events.map((e) => eventRow(e, advNote(e)))) : note("No events found yet.")}
     <div class="actions">
+      <button type="button" class="btn wide outline" data-compare="${t.number}">Compare with other teams</button>
       ${pitEvent ? extLink("brand", pitDisplayUrl(season, pitEvent.code, t.number), `Pit display for ${pitEvent.name}`) : ""}
       ${extLink("primary", `https://ftcscout.org/teams/${t.number}?season=${season}`, "Open in FTCScout")}
       ${extLink("outline", `https://ftcscout.mmathijs.nl/teams/${t.number}?season=${season}`, "EPA")}
@@ -193,12 +239,13 @@ export function teamDetails(t) {
 
 export function cityDetails(c) {
   if (!c) return notFound("City");
-  const teams = [...c.teams].sort(byRank);
+  const teams = [...c.teams].sort(savedFirst);
   const events = [...c.events].sort(byDate);
   const avg = average(teams);
   return `
     ${head(`City · ${seasonLabel(state.season)}`, c.city, [c.state, c.country].filter(Boolean).join(", "))}
     ${badge("", `<strong>${plural(teams.length, "team")} · ${plural(events.length, "event")}</strong>${avg ? ` · average ${avg.label} ${fmt(avg.v)}` : ""}`)}
+    <button type="button" class="btn wide outline" data-near="${esc(c.key)}">Upcoming events near here</button>
     <h3>Teams (${teams.length})</h3>
     ${teams.length ? list(teams.map((t) => teamRow(t)), true) : note("No teams here this season.")}
     ${events.length ? `<h3>Events (${events.length})</h3>${list(events.map((e) => eventRow(e)))}` : ""}`;
@@ -262,10 +309,10 @@ export function eventDetails(e) {
   if (!e) return notFound("Event");
   const { season } = state;
   const order = new Map((e.advanced ?? []).map((n, i) => [n, i]));
-  // Teams that advanced first, in advancement order; then by rating.
+  // Starred teams first, then those that advanced, in order; then by rating.
   const teams = (e.teams ?? [])
     .map((n) => state.teamsByNumber.get(n) ?? { number: n })
-    .sort((a, b) => (order.get(a.number) ?? Infinity) - (order.get(b.number) ?? Infinity) || byRank(a, b));
+    .sort((a, b) => teamSaved(b) - teamSaved(a) || (order.get(a.number) ?? 1e9) - (order.get(b.number) ?? 1e9) || savedFirst(a, b));
   const avg = average(teams);
   const arrived = state.adv.arrivalsAt(e);
   const location = [e.address, place(e)].filter(Boolean).join(", ") || (e.remote ? "Remote" : "TBA");
@@ -276,7 +323,7 @@ export function eventDetails(e) {
   };
   const code = encodeURIComponent(e.code);
   return `
-    ${head(`${e.category} · ${e.code}`, e.name, dateRange(e))}
+    ${head(`${e.category} · ${e.code}`, e.name, dateRange(e), starButton("event", eventSaved(e)))}
     ${badge(
       `<i class="diamond ${e.status}"></i>`,
       `<strong>${esc(statusLabel(e.status))}</strong>${avg ? ` · field average ${avg.label} ${fmt(avg.v)} (${avg.n} teams rated)` : ""}`,
@@ -286,12 +333,18 @@ export function eventDetails(e) {
       ${e.venue ? `<dt>Venue</dt><dd>${esc(e.venue)}</dd>` : ""}
       <dt>Location</dt><dd>${esc(location)}</dd>
       ${e.type && e.type !== e.category ? `<dt>Type</dt><dd>${esc(e.type)}</dd>` : ""}
+      ${regionLink(e.region)}
       ${e.league ? `<dt>League</dt><dd>${esc(e.league)}</dd>` : ""}
     </dl>
     <h3>Teams (${teams.length})</h3>
     ${teams.length ? list(teams.map((t) => teamRow(t, teamTag(t))), true) : note("Team list not published yet.")}
     <div class="actions">
       ${e.status !== "completed" ? extLink("brand", pitDisplayUrl(season, e.code), "Open the pit display") : ""}
+      ${
+        e.status === "upcoming" && e.start
+          ? `<button type="button" class="btn outline" data-calendar="${esc(e.code)}">Add to calendar</button>${extLink("outline", googleCalendarUrl(e, eventUrl(e)), "Google Calendar")}`
+          : ""
+      }
       ${extLink("primary", `https://ftcscout.org/events/${season}/${code}`, "Open in FTCScout")}
       ${extLink("outline", `https://ftc-events.firstinspires.org/${season}/${code}`, "FTC Events")}
       ${safeUrl(e.liveStream) ? extLink("link", safeUrl(e.liveStream), "Watch the livestream") : ""}

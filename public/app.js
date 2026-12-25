@@ -6,15 +6,25 @@
 // filters, selection and the URL. The modules in js/ hold the rest:
 //   config.js       statuses, event categories, ratings and color modes
 //   state.js        the loaded season, its indexes and the current filters
-//   details.js      the details card and tooltips
+//   details.js      the team, event and city cards, and tooltips
+//   explore.js      the other cards: near a place, live, regions, compare
+//   saved.js        starred teams and events
 //   advancement.js  which teams advanced from where to where
 //   search.js       the search boxes
 //   globe.js        the 3D globe (loaded on first use)
-import { CATEGORIES, COLOR_MODES, RATINGS, STATUSES } from "./js/config.js";
-import { cityDetails, eventDetails, eventTooltip, teamDetails, teamTooltip, topTeamsList } from "./js/details.js";
-import { esc, seasonLabel } from "./js/format.js";
+import { icsFile } from "./js/calendar.js";
+import { CATEGORIES, COLOR_MODES, DEFAULT_CATEGORIES, RATINGS, STATUSES } from "./js/config.js";
+import { DATE_PRESETS, dateSpan, inSpan, readDates, writeDates } from "./js/dates.js";
+import {
+  cityDetails, eventDetails, eventRow, eventTooltip, eventUrl, list, note, teamDetails, teamRow, teamTooltip, topTeamsList,
+} from "./js/details.js";
+import {
+  compareDetails, liveDetails, liveEvents, MAX_COMPARE, nearDetails, nearEvents, nearPlace, regionDetails, regionsDetails, setRadius,
+} from "./js/explore.js";
+import { byDate, dateRange, esc, plural, seasonLabel } from "./js/format.js";
+import { savedEvents, savedTeams, toggleSaved } from "./js/saved.js";
 import { setupSearch } from "./js/search.js";
-import { lookup, metric, rating, setData, state } from "./js/state.js";
+import { byRank, eventSaved, hasPlayed, lookup, metric, rating, selectedTeams, setData, state, teamSaved } from "./js/state.js";
 import { colorFor, colors, css, darkQuery, isDark, isPhone, paletteVersion, prefs, resetPalette } from "./js/theme.js";
 
 const $ = (id) => document.getElementById(id);
@@ -44,10 +54,10 @@ darkQuery.addEventListener?.("change", () => {
   renderAll({ teams: false, events: false });
 });
 
-// Event marker icons, shared by every marker with the same status/selection.
+// Event marker icons, shared by every marker that looks the same.
 const eventIcons = new Map();
-function eventIcon(status, selected) {
-  const key = `${status}${selected ? " selected" : ""}`;
+function eventIcon(status, { selected = false, saved = false } = {}) {
+  const key = `${status}${selected ? " selected" : ""}${saved ? " saved" : ""}`;
   if (!eventIcons.has(key)) {
     eventIcons.set(key, L.divIcon({ className: "", html: `<div class="event-marker ${key}"></div>`, iconSize: [16, 16] }));
   }
@@ -60,14 +70,17 @@ const teamLayer = L.markerClusterGroup({
   spiderfyOnMaxZoom: true,
   maxClusterRadius: (z) => (z < 4 ? 50 : z < 8 ? 40 : 25),
   disableClusteringAtZoom: 11,
-  // A cluster is colored by the average bucket of its teams.
+  // A cluster is colored by the average bucket of its teams, and outlined
+  // when one of them is starred.
   iconCreateFunction(cluster) {
-    const buckets = cluster.getAllChildMarkers().map((m) => m.options.bucket).filter((b) => b >= 0);
+    const kids = cluster.getAllChildMarkers();
+    const saved = kids.some((m) => m.options.saved) ? " saved" : "";
+    const buckets = kids.map((m) => m.options.bucket).filter((b) => b >= 0);
     const avg = buckets.length ? Math.round(buckets.reduce((a, b) => a + b, 0) / buckets.length) : -1;
     const n = cluster.getChildCount();
     const size = n < 10 ? 28 : n < 100 ? 34 : n < 1000 ? 42 : 50;
     return L.divIcon({
-      html: `<div class="team-cluster" style="width:${size}px;height:${size}px;background:${colorFor(avg)}">${n}</div>`,
+      html: `<div class="team-cluster${saved}" style="width:${size}px;height:${size}px;background:${colorFor(avg)}">${n}</div>`,
       className: "",
       iconSize: [size, size],
     });
@@ -84,10 +97,12 @@ const eventLayer = L.markerClusterGroup({
   // A cluster shows its liveliest status: live, else upcoming, else done.
   iconCreateFunction(cluster) {
     const n = cluster.getChildCount();
-    const kids = cluster.getAllChildMarkers().map((m) => m.options.status);
+    const markers = cluster.getAllChildMarkers();
+    const saved = markers.some((m) => m.options.saved) ? " saved" : "";
+    const kids = markers.map((m) => m.options.status);
     const status = kids.includes("ongoing") ? "ongoing" : kids.includes("upcoming") ? "upcoming" : "completed";
     return L.divIcon({
-      html: `<div class="event-cluster ${status}"><div class="event-marker ${status}"></div><b>${n}</b></div>`,
+      html: `<div class="event-cluster ${status}"><div class="event-marker ${status}${saved}"></div><b>${n}</b></div>`,
       className: "",
       iconSize: [26, 26],
     });
@@ -118,6 +133,9 @@ async function loadSeason(season) {
   populateLocations();
   buildMarkers();
   renderAll();
+  renderSaved();
+  const live = liveEvents().length;
+  $("live-count").textContent = live ? ` (${live})` : "";
   const when = new Date(data.generatedAt).toLocaleString();
   const sources = [data.sources?.ftcscout && "FTCScout", data.sources?.ftcEvents && "FTC Events"].filter(Boolean);
   $("generated").textContent = ` Updated ${when} from ${sources.join(" + ") || "cached data"}.`;
@@ -139,7 +157,7 @@ function buildMarkers() {
   }
   for (const ev of state.data.events) {
     if (!ev.loc) continue;
-    const m = L.marker(ev.loc, { pane: "events", icon: eventIcon(ev.status, false), status: ev.status, keyboard: true, title: ev.name });
+    const m = L.marker(ev.loc, { pane: "events", icon: eventIcon(ev.status), status: ev.status, keyboard: true, title: ev.name });
     m.bindTooltip(() => eventTooltip(ev), { direction: "top", offset: [0, -8] });
     m.on("click", () => select("event", ev.code));
     markers.events.set(ev.code, m);
@@ -149,11 +167,15 @@ function buildMarkers() {
 const matchesPlace = (o, f) => (!f.country || o.country === f.country) && (!f.state || o.state === f.state);
 
 function teamVisible(t, f = state.filters) {
-  return f.showTeams && t.loc && matchesPlace(t, f) && (!f.onlyStats || (t.stats?.count || t.epa?.count || 0) > 0);
+  return f.showTeams && t.loc && matchesPlace(t, f) && (!f.onlyStats || hasPlayed(t));
 }
-function eventVisible(e, f = state.filters) {
-  return f.showEvents && e.loc && matchesPlace(e, f) && f.statuses.has(e.status) && f.categories.has(e.category);
+function eventVisible(e, f = state.filters, span = dateSpan(f.dates)) {
+  return (
+    f.showEvents && e.loc && matchesPlace(e, f) && f.statuses.has(e.status) && f.categories.has(e.category) && inSpan(e, span)
+  );
 }
+
+const GROUPS = new Set(["city", "region", "compare"]);
 
 // What the current selection highlights.
 function highlight() {
@@ -161,8 +183,9 @@ function highlight() {
   return {
     team: sel?.kind === "team" ? sel.id : null,
     event: sel?.kind === "event" ? sel.id : null,
-    city: sel?.kind === "city" ? new Set(state.cities.get(sel.id)?.teams.map((t) => t.number)) : null,
-    cityKey: sel?.kind === "city" ? sel.id : null,
+    // The teams of a city, region or comparison.
+    group: sel && GROUPS.has(sel.kind) ? new Set(selectedTeams(sel).map((t) => t.number)) : null,
+    groupKey: sel && GROUPS.has(sel.kind) ? `${sel.kind}:${sel.id}` : null,
   };
 }
 
@@ -171,25 +194,29 @@ function highlight() {
 function styleTeam(team, m, mode, hl) {
   const bucket = mode.bucket(team, state.ctx);
   const isSel = team.number === hl.team;
-  const inCity = hl.city?.has(team.number) ?? false;
-  const key = `${bucket}|${isSel}|${inCity}|${paletteVersion}`;
+  const inGroup = hl.group?.has(team.number) ?? false;
+  const saved = teamSaved(team);
+  const key = `${bucket}|${isSel}|${inGroup}|${saved}|${paletteVersion}`;
   m.options.bucket = bucket;
+  m.options.saved = saved;
   if (m._ppStyle === key) return false;
   m._ppStyle = key;
   m.setStyle({
     fillColor: colorFor(bucket),
-    color: isSel || inCity ? colors().accent : "#fff",
-    weight: isSel ? 4 : inCity ? 3 : 2,
+    color: isSel || inGroup ? colors().accent : saved ? colors().saved : "#fff",
+    weight: isSel ? 4 : inGroup || saved ? 3 : 2,
   });
-  m.setRadius(isSel ? 11 : inCity ? 9 : 7);
+  m.setRadius(isSel ? 11 : inGroup || saved ? 9 : 7);
   return true;
 }
 
 function styleEvent(ev, m, hl) {
-  const sel = ev.code === hl.event;
-  const icon = eventIcon(ev.status, sel);
+  const selected = ev.code === hl.event;
+  const saved = eventSaved(ev);
+  const icon = eventIcon(ev.status, { selected, saved });
+  m.options.saved = saved;
   if (m.options.icon !== icon) m.setIcon(icon);
-  m.setZIndexOffset(sel ? 1000 : 0);
+  m.setZIndexOffset(selected ? 1000 : saved ? 500 : 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -215,9 +242,10 @@ function renderAll({ teams: relayoutTeams = true, events: relayoutEvents = true 
   }
   const eventMarkers = [];
   const events = [];
+  const span = dateSpan(state.filters.dates);
   for (const ev of state.data.events) {
     const m = markers.events.get(ev.code);
-    if (!m || !eventVisible(ev)) continue;
+    if (!m || !eventVisible(ev, state.filters, span)) continue;
     styleEvent(ev, m, hl);
     eventMarkers.push(m);
     events.push(ev);
@@ -238,9 +266,12 @@ function renderAll({ teams: relayoutTeams = true, events: relayoutEvents = true 
   renderLegend(mode);
   renderSummary(teamMarkers.length, eventMarkers.length);
   renderLinks();
+  if (state.selected?.kind === "near") renderDetails({ refresh: true }); // it follows the event filters
+  writeHash();
 }
 
-// Restyles only the markers a selection change touches.
+// Restyles only the markers a selection change touches. `previous.teams` are
+// the teams it stood for, when that has changed since (a comparison's).
 function renderSelection(previous) {
   const mode = COLOR_MODES[state.filters.colorBy];
   const hl = highlight();
@@ -251,9 +282,8 @@ function renderSelection(previous) {
       if (m) styleEvent(state.eventsByCode.get(sel.id), m, hl);
       continue;
     }
-    const teams = sel.kind === "team" ? [state.teamsByNumber.get(sel.id)] : (state.cities.get(sel.id)?.teams ?? []);
-    for (const team of teams) {
-      const m = team && markers.teams.get(team.number);
+    for (const team of sel.teams ?? selectedTeams(sel)) {
+      const m = markers.teams.get(team.number);
       if (m) styleTeam(team, m, mode, hl);
     }
   }
@@ -333,6 +363,10 @@ function selectionLinks() {
       .filter((ev) => ev?.loc)
       .map((ev) => ({ from: team.loc, to: ev.loc, color: accent, width: 2, opacity: 0.8, dash: "4 6" }));
   }
+  if (sel?.kind === "near") {
+    const near = nearEvents(sel.id);
+    return (near?.shown ?? []).map(({ item }) => ({ from: near.point, to: item.loc, color: accent, width: 2, opacity: 0.6, dash: "4 6" }));
+  }
   if (sel?.kind !== "event") return [];
   const ev = state.eventsByCode.get(sel.id);
   if (!ev?.loc) return [];
@@ -365,23 +399,29 @@ function selectionLinks() {
 // Selection + details card
 
 function select(kind, id, { fly = false } = {}) {
-  const previous = state.selected;
+  const previous = state.selected && { ...state.selected, teams: selectedTeams(state.selected) };
   state.selected = kind ? { kind, id } : null;
+  if (kind === "compare") state.compare = id ? id.split(",").map(Number) : [];
   writeHash();
   renderSelection(previous);
   renderDetails();
-  if (fly && kind) flyTo(kind, lookup(kind, id));
+  if (fly && kind) flyTo(kind, id);
 }
 
-// Frames a selection: a city with its teams and events, an event with the
-// teams attending it.
-function flyTo(kind, item) {
-  if (!item) return;
-  const pts = (
-    kind === "city"
-      ? [...item.teams.map((t) => t.loc), ...item.events.map((e) => e.loc)]
-      : [item.loc, ...(kind === "event" ? (item.teams ?? []).map((n) => state.teamsByNumber.get(n)?.loc) : [])]
-  ).filter(Boolean);
+// What to frame for each kind of selection, the most important point first.
+const FRAMES = {
+  team: (t) => [t?.loc],
+  event: (e) => [e?.loc, ...(e?.teams ?? []).map((n) => state.teamsByNumber.get(n)?.loc)],
+  city: (c) => [...(c?.teams ?? []), ...(c?.events ?? [])].map((o) => o.loc),
+  region: (r) => [...(r?.teams ?? []), ...(r?.events ?? [])].map((o) => o.loc),
+  near: (_, id) => [nearPlace(id)?.point, ...(nearEvents(id)?.shown ?? []).map((n) => n.item.loc)],
+  compare: () => selectedTeams(state.selected).map((t) => t.loc),
+  live: () => liveEvents().map((e) => e.loc),
+  regions: () => [],
+};
+
+function flyTo(kind, id) {
+  const pts = FRAMES[kind](lookup(kind, id), id).filter(Boolean);
   if (!pts.length) return;
   // Keep the target in the part of the map the details card doesn't cover.
   const [padTL, padBR] = detailsPadding();
@@ -407,39 +447,153 @@ function detailsPadding() {
   return [L.point(40, 90), L.point(Math.max(40, mapBox.right - box.left + 24), 40)];
 }
 
-const DETAILS = { team: teamDetails, event: eventDetails, city: cityDetails };
+const DETAILS = {
+  team: teamDetails,
+  event: eventDetails,
+  city: cityDetails,
+  region: regionDetails,
+  near: (_, id) => nearDetails(id),
+  live: liveDetails,
+  regions: regionsDetails,
+  compare: compareDetails,
+};
 
 // `refresh` re-renders the open card in place (keeping its scroll position).
 function renderDetails({ refresh = false } = {}) {
   const el = $("details");
   const sel = state.selected;
   el.hidden = !sel;
-  el.innerHTML = sel ? DETAILS[sel.kind](lookup(sel.kind, sel.id)) : "";
+  el.innerHTML = sel ? DETAILS[sel.kind](lookup(sel.kind, sel.id), sel.id) : "";
+  setupCardInputs();
   if (!sel || refresh) return;
   el.scrollTop = 0;
   if (isPhone()) setSidebarOpen(false);
 }
 
-// Rows in the sidebar or the details card select what they name; the close
-// button clears the selection; "See its 2025–26 season" switches seasons
-// with the team kept selected.
-function setupSelectionClicks() {
+// The search boxes and pickers some cards have.
+function setupCardInputs() {
+  if ($("near-city")) {
+    setupSearch($("near-city"), $("near-results"), { types: ["city"], onPick: (_, id) => select("near", id, { fly: true }) });
+  }
+  $("near-radius")?.addEventListener("change", (e) => {
+    setRadius(e.target.value);
+    select("near", state.selected.id, { fly: true });
+  });
+  if ($("compare-add")) {
+    setupSearch($("compare-add"), $("compare-results"), { types: ["team"], onPick: (_, n) => compare([...state.compare, n]) });
+  }
+}
+
+// What a click on an element with each data attribute does, in the sidebar or
+// the details card.
+const ACTIONS = {
+  // "See its 2025–26 season": switch season and keep the team selected.
+  season: async ({ season, team }) => {
+    await changeSeason(Number(season));
+    select("team", Number(team), { fly: true });
+  },
+  star: () => star(state.selected),
+  calendar: ({ calendar }) => downloadCalendar(state.eventsByCode.get(calendar)),
+  compare: ({ compare: n }) => addToCompare(Number(n)),
+  uncompare: ({ uncompare: n }) => compare(state.compare.filter((c) => c !== Number(n))),
+  opencompare: () => compare(state.compare),
+  locate: () => locate(),
+  live: () => select("live", "1", { fly: true }),
+  regions: () => select("regions", "1"),
+  share: () => copyLink(),
+  near: ({ near }) => select("near", near, { fly: true }),
+  region: ({ region }) => select("region", region, { fly: true }),
+  team: ({ team }) => select("team", Number(team), { fly: true }),
+  event: ({ event }) => select("event", event, { fly: true }),
+};
+const ACTION_SELECTOR = Object.keys(ACTIONS).map((k) => `[data-${k}]`).join(",");
+
+function setupClicks() {
   for (const id of ["sidebar", "details"]) {
-    $(id).addEventListener("click", async (ev) => {
+    $(id).addEventListener("click", (ev) => {
+      if (ev.target.closest('a[target="_blank"], .search-results')) return;
       if (ev.target.closest(".close")) return select(null);
-      const season = ev.target.closest("a[data-season]");
-      if (season) {
-        ev.preventDefault();
-        await changeSeason(Number(season.dataset.season));
-        return select("team", Number(season.dataset.team), { fly: true });
-      }
-      const row = ev.target.closest("[data-team], [data-event]");
-      if (!row) return;
+      const el = ev.target.closest(ACTION_SELECTOR);
+      if (!el) return;
       ev.preventDefault();
-      if (row.dataset.team) select("team", Number(row.dataset.team), { fly: true });
-      else select("event", row.dataset.event, { fly: true });
+      ACTIONS[Object.keys(ACTIONS).find((k) => k in el.dataset)](el.dataset);
     });
   }
+}
+
+function compare(numbers) {
+  select("compare", [...new Set(numbers)].slice(0, MAX_COMPARE).join(","), { fly: true });
+}
+function addToCompare(n) {
+  if (!state.compare.includes(n) && state.compare.length >= MAX_COMPARE) {
+    flash(`You're already comparing ${MAX_COMPARE} teams. Remove one first.`);
+    return compare(state.compare);
+  }
+  compare([...state.compare, n]);
+}
+
+// Opens "Events near me", asking for the visitor's location when it isn't
+// known yet. Without it, the card offers a city search instead.
+function locate() {
+  select("near", "me", { fly: true });
+  if (state.myLocation) return;
+  if (!navigator.geolocation) return flash("This browser can't share your location. Pick a city instead.");
+  flash("Finding your location…");
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => {
+      state.myLocation = [coords.latitude, coords.longitude];
+      $("loading").hidden = true;
+      if (state.selected?.kind === "near") select("near", "me", { fly: true });
+    },
+    (err) => flash(err.code === err.PERMISSION_DENIED ? "Location is blocked. Pick a city instead." : "Couldn't find your location. Pick a city instead."),
+    { timeout: 10_000, maximumAge: 600_000 },
+  );
+}
+
+function downloadCalendar(e) {
+  const url = URL.createObjectURL(new Blob([icsFile(e, state.season, eventUrl(e))], { type: "text/calendar" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${e.code}.ics`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function copyLink() {
+  writeHash();
+  try {
+    await navigator.clipboard.writeText(location.href);
+    flash("Link copied. It opens this view, filters included.");
+  } catch {
+    flash("Couldn't copy. The address bar has the link.");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Starred teams and events
+
+function star({ kind, id }) {
+  toggleSaved(kind, id, state.season);
+  renderAll({ teams: false, events: false });
+  if (kind === "event") eventLayer.refreshClusters();
+  renderSaved();
+  renderDetails({ refresh: true });
+}
+
+// The sidebar's list of starred teams, with what each plays next, and events.
+function renderSaved() {
+  const numbers = savedTeams();
+  const teams = numbers.map((n) => state.teamsByNumber.get(n)).filter(Boolean).sort(byRank);
+  const events = savedEvents(state.season).map((c) => state.eventsByCode.get(c)).filter(Boolean).sort(byDate);
+  const next = (t) => {
+    const e = (t.events ?? []).map((c) => state.eventsByCode.get(c)).filter((x) => x && x.status !== "completed").sort(byDate)[0];
+    return e ? `<span class="meta">${e.status === "ongoing" ? "Playing now" : "Next"}: ${esc(e.name)}, ${esc(dateRange(e))}</span>` : "";
+  };
+  const missing = numbers.length - teams.length;
+  $("saved").hidden = !numbers.length && !events.length;
+  $("saved").innerHTML = `<h2>My teams and events</h2>${list([...teams.map((t) => teamRow(t, next(t))), ...events.map((e) => eventRow(e))])}${
+    missing ? note(`${plural(missing, "saved team")} not in the ${seasonLabel(state.season)} season.`) : ""
+  }`;
 }
 
 // ---------------------------------------------------------------------------
@@ -478,6 +632,25 @@ function fitToFilter() {
   else map.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 9 });
 }
 
+// Sets every control to match the filters, after they're read from the URL.
+function syncFilters() {
+  const f = state.filters;
+  $("show-teams").checked = f.showTeams;
+  $("show-events").checked = f.showEvents;
+  $("only-stats").checked = f.onlyStats;
+  setColorBy(f.colorBy);
+  setPressed("status-filters", "status", (v) => f.statuses.has(v));
+  setPressed("category-filters", "category", (v) => f.categories.has(v));
+  setPressed("date-filters", "date", (v) => f.dates.preset === v);
+  $("custom-dates").hidden = f.dates.preset !== "custom";
+  $("date-from").value = f.dates.from;
+  $("date-to").value = f.dates.to;
+}
+
+function setPressed(id, attr, on) {
+  for (const b of $(id).querySelectorAll(`[data-${attr}]`)) b.setAttribute("aria-pressed", String(on(b.dataset[attr])));
+}
+
 // Pressed-state toggle buttons for a set filter (statuses, categories).
 function setupToggles(el, attr, set) {
   el.addEventListener("click", (e) => {
@@ -496,7 +669,6 @@ function setupFilters() {
   const onPlace = () => {
     renderAll();
     fitToFilter();
-    writeHash();
   };
   $("country").addEventListener("change", (e) => {
     f.country = e.target.value;
@@ -530,18 +702,34 @@ function setupFilters() {
   ).join("");
   setupToggles($("status-filters"), "status", () => f.statuses);
 
-  const categoryTags = () => $("category-filters").querySelectorAll("[data-category]");
   $("category-filters").innerHTML = CATEGORIES.map(
     (c) => `<button type="button" class="tag" data-category="${esc(c)}" aria-pressed="${f.categories.has(c)}">${esc(c)}</button>`,
   ).join("");
   setupToggles($("category-filters"), "category", () => f.categories);
   const setCategories = (all) => {
     f.categories = new Set(all ? CATEGORIES : []);
-    for (const tag of categoryTags()) tag.setAttribute("aria-pressed", String(f.categories.has(tag.dataset.category)));
+    syncFilters();
     renderAll({ teams: false });
   };
   $("types-all").addEventListener("click", () => setCategories(true));
   $("types-none").addEventListener("click", () => setCategories(false));
+
+  $("date-filters").innerHTML = DATE_PRESETS.map(([v, label]) => `<button type="button" data-date="${v}" aria-pressed="false">${label}</button>`).join("");
+  const setDates = (dates) => {
+    f.dates = dates;
+    syncFilters();
+    renderAll({ teams: false });
+  };
+  $("date-filters").addEventListener("click", (e) => {
+    const preset = e.target.closest("[data-date]")?.dataset.date;
+    if (!preset || preset === f.dates.preset) return;
+    // Custom starts from the dates that were showing.
+    const [from, to] = preset === "custom" ? dateSpan(f.dates) : ["", ""];
+    setDates({ preset, from, to });
+  });
+  for (const id of ["date-from", "date-to"]) {
+    $(id).addEventListener("change", () => setDates({ preset: "custom", from: $("date-from").value, to: $("date-to").value }));
+  }
 
   $("season").addEventListener("change", (e) => changeSeason(Number(e.target.value)));
 
@@ -568,7 +756,7 @@ async function changeSeason(season) {
 
 function setColorBy(key) {
   state.filters.colorBy = key;
-  for (const b of $("color-by").querySelectorAll("[data-color]")) b.setAttribute("aria-pressed", String(b.dataset.color === key));
+  setPressed("color-by", "color", (v) => v === key);
 }
 
 function setSidebarOpen(open) {
@@ -588,6 +776,7 @@ function globeTheme() {
   return {
     dark: isDark(),
     accent: colors().accent,
+    saved: colors().saved,
     events: {
       upcoming: ev("--ev-upcoming", "--ev-upcoming-edge"),
       ongoing: ev("--ev-live", "#ffffff"),
@@ -602,8 +791,8 @@ function drawGlobe() {
   if (!globe || state.view !== "globe") return;
   globe.setHighlight(highlight());
   globe.setData({
-    teams: state.visible.teams.map((t) => ({ id: t.number, loc: t.loc, color: colorFor(markers.teams.get(t.number).options.bucket) })),
-    events: state.visible.events.map((e) => ({ id: e.code, loc: e.loc, status: e.status })),
+    teams: state.visible.teams.map((t) => ({ id: t.number, loc: t.loc, saved: teamSaved(t), color: colorFor(markers.teams.get(t.number).options.bucket) })),
+    events: state.visible.events.map((e) => ({ id: e.code, loc: e.loc, saved: eventSaved(e), status: e.status })),
   });
 }
 
@@ -693,30 +882,60 @@ function showError(err) {
 }
 
 // ---------------------------------------------------------------------------
-// URL state: #season=2025&team=1234 / &event=USCAFFS / &city=Houston|TX|USA /
-// &country=USA&state=TX / &view=globe
+// URL state, so a link reopens the same view. Only what differs from the
+// defaults is written:
+//   season=2025
+//   team=1234 | event=USCAFFS | city=Houston|TX|USA | region=USTXHO |
+//   near=Houston|TX|USA (or "me") | compare=1,2 | live=1 | regions=1
+//   country=USA & state=TX, view=globe, color=opr, dates=weekend
+//   status=upcoming,ongoing & types=Qualifier,Premier ("none" for none)
+//   hide=teams,events, played=1
+
+const NUMBER_KINDS = new Set(["team"]);
 
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  const num = (k) => (p.get(k) ? Number(p.get(k)) : null);
+  const f = state.filters;
+  f.country = p.get("country") ?? "";
+  f.state = p.get("state") ?? "";
+  if (p.get("color") in COLOR_MODES) f.colorBy = p.get("color");
+  // Values the site doesn't know are dropped.
+  const set = (key, all) => new Set(p.get(key).split(",").filter((v) => all.includes(v)));
+  if (p.has("status")) f.statuses = set("status", STATUSES.map(([s]) => s));
+  if (p.has("types")) f.categories = set("types", CATEGORIES);
+  f.dates = readDates(p.get("dates"));
+  const hide = (p.get("hide") ?? "").split(",");
+  f.showTeams = !hide.includes("teams");
+  f.showEvents = !hide.includes("events");
+  f.onlyStats = p.get("played") === "1";
+  const kind = Object.keys(DETAILS).find((k) => p.has(k));
   return {
-    season: num("season"),
-    team: num("team"),
-    event: p.get("event"),
-    city: p.get("city"),
-    country: p.get("country") ?? "",
-    state: p.get("state") ?? "",
+    season: Number(p.get("season")),
     view: p.get("view") === "globe" ? "globe" : "map",
+    selected: kind && { kind, id: NUMBER_KINDS.has(kind) ? Number(p.get(kind)) : p.get(kind) },
   };
 }
 
 function writeHash() {
   const p = new URLSearchParams();
+  const f = state.filters;
+  const setList = (key, chosen, all, normal) => {
+    if (all.every((v) => chosen.has(v) === normal.includes(v))) return;
+    p.set(key, all.filter((v) => chosen.has(v)).join(",") || "none");
+  };
   if (state.season) p.set("season", state.season);
-  if (state.filters.country) p.set("country", state.filters.country);
-  if (state.filters.state) p.set("state", state.filters.state);
+  if (f.country) p.set("country", f.country);
+  if (f.state) p.set("state", f.state);
   if (state.selected) p.set(state.selected.kind, state.selected.id);
   if (state.view === "globe") p.set("view", "globe");
+  if (f.colorBy !== "epa") p.set("color", f.colorBy);
+  const statuses = STATUSES.map(([s]) => s);
+  setList("status", f.statuses, statuses, statuses);
+  setList("types", f.categories, CATEGORIES, DEFAULT_CATEGORIES);
+  if (writeDates(f.dates)) p.set("dates", writeDates(f.dates));
+  const hide = [!f.showTeams && "teams", !f.showEvents && "events"].filter(Boolean);
+  if (hide.length) p.set("hide", hide.join(","));
+  if (f.onlyStats) p.set("played", "1");
   history.replaceState(null, "", `#${p}`);
 }
 
@@ -724,13 +943,16 @@ function writeHash() {
 
 async function main() {
   setupFilters();
-  setupSelectionClicks();
+  setupClicks();
   const searchHooks = { onPick: (type, id) => select(type, id, { fly: true }), onSeason: changeSeason };
   setupSearch($("search"), $("search-results"), searchHooks);
   setupSearch($("search-m"), $("search-results-m"), searchHooks);
   $("view-toggle").addEventListener("click", () => setView(state.view === "globe" ? "map" : "globe"));
 
   const initial = readHash();
+  syncFilters();
+  // Pasting another link into the same tab only changes the hash.
+  addEventListener("hashchange", () => location.reload());
   const manifest = await fetchJson("data/seasons.json", "No data has been built yet. Run `npm run build-data`.");
   const seasons = manifest.seasons ?? [];
   if (!seasons.length) throw new Error("No seasons available. Run `npm run build-data`.");
@@ -741,14 +963,10 @@ async function main() {
   const withStats = seasons.find((s) => manifest.withStats?.[s] > 0 || manifest.withEpa?.[s] > 0);
   const season = seasons.includes(initial.season) ? initial.season : (withStats ?? seasons[0]);
   $("season").value = season;
-  state.filters.country = initial.country;
-  state.filters.state = initial.state;
   await loadSeason(season);
   if (initial.view === "globe") await setView("globe");
   fitToFilter();
-  const pick = ["team", "event", "city"].find((k) => initial[k]);
-  if (pick) select(pick, initial[pick], { fly: true });
-  else writeHash();
+  if (initial.selected) select(initial.selected.kind, initial.selected.id, { fly: true });
 }
 
 main().catch(showError);

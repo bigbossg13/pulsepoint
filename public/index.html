@@ -49,6 +49,16 @@
         <ul id="search-results" class="search-results" role="listbox" hidden></ul>
       </div>
 
+      <div class="quick" role="group" aria-label="Explore">
+        <button type="button" data-locate>Events near me</button>
+        <button type="button" data-live>Live now<span id="live-count"></span></button>
+        <button type="button" data-regions>Regions</button>
+        <button type="button" data-opencompare>Compare teams</button>
+        <button type="button" class="wide" data-share>Copy link to this view</button>
+      </div>
+
+      <section id="saved" class="summary" hidden></section>
+
       <div class="grid-2">
         <label class="field">
           <span>Country</span>
@@ -81,6 +91,12 @@
           <label class="check"><input type="checkbox" id="show-events" role="switch" checked> Show on map</label>
         </div>
         <div id="status-filters" class="chips" role="group" aria-label="Event status"></div>
+        <p class="sub-label" id="dates-l">Dates</p>
+        <div id="date-filters" class="segmented" role="group" aria-labelledby="dates-l"></div>
+        <div id="custom-dates" class="grid-2" hidden>
+          <label class="field"><span>From</span><input type="date" id="date-from"></label>
+          <label class="field"><span>To</span><input type="date" id="date-to"></label>
+        </div>
         <div class="group-head">
           <p class="sub-label" id="types-l">Event types</p>
           <span class="links"><button type="button" id="types-all">All</button><button type="button" id="types-none">None</button></span>

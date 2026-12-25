@@ -18,7 +18,7 @@ import * as official from "../lib/ftcevents.js";
 import { applyCorrections } from "../lib/corrections.js";
 import { fetchEpa } from "../lib/epa.js";
 import { Geocoder, placeKey, spread } from "../lib/geocode.js";
-import { activeTeams, attendanceFromEvents, mergeEvents, mergeTeams, resolveAdvancement, teamCutoff } from "../lib/merge.js";
+import { activeTeams, addLastSeason, attendanceFromEvents, mergeEvents, mergeTeams, resolveAdvancement, teamCutoff } from "../lib/merge.js";
 import { currentSeason } from "../lib/season.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -190,7 +190,8 @@ async function addEpa(teams, events, previous) {
 
 // Last season's teams (if that season was built first) tell us which
 // registrations are likely active early in this season, and stand in for
-// teams in regions that haven't started playing yet.
+// teams in regions that haven't started playing yet. Their ratings are kept to
+// show how a team compares with a year ago.
 function pickTeams(teams, events) {
   const last = readJson(join(args.out, `${season - 1}.json`));
   const cutoff = teamCutoff(last?.events, events);
@@ -204,6 +205,7 @@ function pickTeams(teams, events) {
   const dropped = teams.length - (shown.length - carried);
   if (dropped) log(`Dropped ${dropped} registered teams that look inactive this season.`);
   if (carried) log(`Carried ${carried} of last season's teams into regions that haven't started playing yet.`);
+  addLastSeason(shown, last?.teams ?? []);
   return shown;
 }
 

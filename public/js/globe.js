@@ -194,9 +194,9 @@ export async function createGlobe(container, { onSelect, tooltip, view, theme })
   const ratio = Math.min(2, window.devicePixelRatio || 1);
   const addImages = () => {
     for (const s of STATUSES) {
-      for (const sel of [false, true]) {
-        const id = `ev-${s}${sel ? "-sel" : ""}`;
-        const img = diamondImage({ ...colors.events[s], ring: sel ? colors.accent : null }, ratio);
+      for (const [suffix, ring] of [["", null], ["-sel", colors.accent], ["-saved", colors.saved]]) {
+        const id = `ev-${s}${suffix}`;
+        const img = diamondImage({ ...colors.events[s], ring }, ratio);
         if (map.hasImage(id)) map.updateImage(id, img);
         else map.addImage(id, img, { pixelRatio: ratio });
       }
@@ -273,19 +273,20 @@ export async function createGlobe(container, { onSelect, tooltip, view, theme })
     const ink = colors.dark ? "#15171c" : "#ffffff";
     map.getSource("teams").setData({
       type: "FeatureCollection",
-      features: teams.map(({ id, loc, color }) => {
+      features: teams.map(({ id, loc, color, saved }) => {
         const isSel = id === hl.team;
-        const inCity = hl.city?.has(id) ?? false;
+        const inGroup = hl.group?.has(id) ?? false;
+        const raised = inGroup || saved;
         return {
           type: "Feature",
           geometry: { type: "Point", coordinates: [loc[1], loc[0]] },
           properties: {
             id,
             color,
-            stroke: isSel || inCity ? colors.accent : ink,
-            edge: isSel ? 4 : inCity ? 3 : 1.5,
-            edge0: isSel ? 3 : inCity ? 2 : 0.6,
-            scale: isSel ? 1.6 : inCity ? 1.3 : 1,
+            stroke: isSel || inGroup ? colors.accent : saved ? colors.saved : ink,
+            edge: isSel ? 4 : raised ? 3 : 1.5,
+            edge0: isSel ? 3 : raised ? 2 : 0.6,
+            scale: isSel ? 1.6 : raised ? 1.3 : 1,
           },
         };
       }),
@@ -294,12 +295,12 @@ export async function createGlobe(container, { onSelect, tooltip, view, theme })
   const drawEvents = () => {
     map.getSource("events").setData({
       type: "FeatureCollection",
-      features: events.map(({ id, loc, status }) => {
+      features: events.map(({ id, loc, status, saved }) => {
         const sel = id === hl.event;
         return {
           type: "Feature",
           geometry: { type: "Point", coordinates: [loc[1], loc[0]] },
-          properties: { id, icon: `ev-${status}${sel ? "-sel" : ""}`, sort: sel ? 3 : status === "ongoing" ? 2 : status === "upcoming" ? 1 : 0 },
+          properties: { id, icon: `ev-${status}${sel ? "-sel" : saved ? "-saved" : ""}`, sort: sel ? 4 : saved ? 3 : status === "ongoing" ? 2 : status === "upcoming" ? 1 : 0 },
         };
       }),
     });
@@ -314,9 +315,9 @@ export async function createGlobe(container, { onSelect, tooltip, view, theme })
       drawTeams();
       drawEvents();
     },
-    // { team, event, city: Set of team numbers, cityKey }
+    // { team, event, group: Set of team numbers, groupKey }
     setHighlight(next) {
-      const teamChanged = next.team !== hl.team || next.cityKey !== hl.cityKey;
+      const teamChanged = next.team !== hl.team || next.groupKey !== hl.groupKey;
       const eventChanged = next.event !== hl.event;
       hl = next;
       if (teamChanged) drawTeams();

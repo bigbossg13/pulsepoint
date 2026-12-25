@@ -28,7 +28,16 @@ applied before geocoding.
 - Team markers colored by season EPA or OPR world-rank percentile, or by team experience. Clusters take the average color of their teams.
 - Event markers (diamonds) for upcoming, live (pulsing) and completed events, with filters by event type.
 - Country and state/province filters that zoom the map to the selection.
-- Search by team number, team name, event name or event code.
+- Search by team number, team name, city, region, event name or event code.
+- Events near me: live and upcoming events by distance from your location (used only in the browser, never stored or put in links) or a city.
+- Date filter: this weekend, the next 30 days, or custom dates.
+- Star teams and events to pin them in the sidebar and outline them on the map. Saved in the browser.
+- Region pages: average rating, advancement, top teams and events. Region names are in `public/js/regions.js`.
+- Compare two to four teams side by side.
+- Live now: every event under way today in its own time zone, with livestreams.
+- Season over season: a team's world rank, as a share of the field, against last season's (added to the data by the build).
+- Upcoming events can be added to a calendar, as an .ics file or through Google Calendar.
+- Links reopen the same view: filters, colors, dates and whatever card is open.
 - Team panel: EPA and OPR with world ranks, the team's events (marked where it advanced, and to where), and links to FTCScout / FTC Events. Dashed lines connect the team to its events on the map.
 - Event panel: venue, dates, livestream, advancement (slots, where teams advance to, who advanced), the attending teams with advancing teams first, and the field's average rating. Lines connect the event to its teams (solid for teams that advanced) and to the event it feeds.
 - Championship panel: the events that send teams to it.

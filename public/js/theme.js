@@ -22,6 +22,7 @@ export const colors = () =>
     none: css("--t-none"),
     accent: css("--accent"),
     ink: css("--ink"),
+    saved: css("--saved"),
     buckets: [0, 1, 2, 3, 4, 5].map((i) => css(`--t${i}`)),
   });
 export function resetPalette() {

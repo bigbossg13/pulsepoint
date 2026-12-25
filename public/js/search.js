@@ -1,26 +1,31 @@
-// The search boxes: teams by number or name, cities, and events.
+// The search boxes: teams by number or name, cities, regions and events.
 import { esc, place, plural, seasonLabel } from "./format.js";
 import { state } from "./state.js";
 
 // Up to 10 matches, best first: exact team number, number prefix, team
-// name; then cities (from two letters), then events by name or code.
-export function search(q) {
+// name; then cities and regions (from two letters), then events by name or
+// code. `types` limits what it looks for.
+export function search(q, types = ["team", "city", "region", "event"]) {
   const out = [];
   const isNum = /^\d+$/.test(q);
-  for (const t of state.data.teams) {
+  const nameScore = (name) => (name === q ? 0.5 : name.startsWith(q) ? 1.5 : name.includes(q) ? 2.5 : -1);
+  for (const t of types.includes("team") ? state.data.teams : []) {
     const num = String(t.number);
     const score = num === q ? 0 : isNum && num.startsWith(q) ? 1 : t.name?.toLowerCase().includes(q) ? 2 : -1;
     if (score >= 0) out.push({ score, type: "team", id: t.number, label: `${t.number} ${t.name ?? ""}`, kind: place(t) || "Team" });
   }
   if (!isNum && q.length >= 2) {
-    for (const c of state.cities.values()) {
-      const name = c.city.toLowerCase();
-      const score = name === q ? 0.5 : name.startsWith(q) ? 1.5 : name.includes(q) ? 2.5 : -1;
+    for (const c of types.includes("city") ? state.cities.values() : []) {
+      const score = nameScore(c.city.toLowerCase());
       if (score < 0 || !c.teams.length) continue;
       out.push({ score, type: "city", id: c.key, label: place(c), kind: `City · ${plural(c.teams.length, "team")}` });
     }
+    for (const r of types.includes("region") ? state.regions.values() : []) {
+      const score = nameScore(r.name.toLowerCase());
+      if (score >= 0) out.push({ score, type: "region", id: r.code, label: r.name, kind: `Region · ${plural(r.teams.length, "team")}` });
+    }
   }
-  for (const e of state.data.events) {
+  for (const e of types.includes("event") ? state.data.events : []) {
     const hit = e.name?.toLowerCase().includes(q) || e.code.toLowerCase() === q;
     if (hit) out.push({ score: 3, type: "event", id: e.code, label: e.name, kind: `Event · ${e.start ?? "TBA"}` });
   }
@@ -29,16 +34,17 @@ export function search(q) {
 
 // Wires a search box to its results list. `onPick(type, id)` selects a
 // result; `onSeason(season)` switches seasons when nothing matches here (a
-// team number missing from this season often competed in another one).
-export function setupSearch(input, list, { onPick, onSeason }) {
+// team number missing from this season often competed in another one); leave
+// it out not to offer that. `types` is as in search().
+export function setupSearch(input, list, { onPick, onSeason, types }) {
   let results = [];
   let active = -1;
   let query = "";
 
-  const otherSeasons = () => state.seasons.filter((s) => s !== state.season);
+  const otherSeasons = () => (onSeason ? state.seasons.filter((s) => s !== state.season) : []);
   const run = () => {
     query = input.value.trim();
-    results = query ? search(query.toLowerCase()) : [];
+    results = query ? search(query.toLowerCase(), types) : [];
     active = results.length ? 0 : -1;
     draw();
   };
@@ -47,6 +53,7 @@ export function setupSearch(input, list, { onPick, onSeason }) {
     results = [];
     draw();
   };
+  const what = !types ? "team, city or event" : types[0];
   const draw = () => {
     list.hidden = !query;
     if (results.length) {
@@ -61,9 +68,9 @@ export function setupSearch(input, list, { onPick, onSeason }) {
     const alt = otherSeasons()
       .map((s) => `<li role="option" class="alt" data-season="${s}" aria-selected="false">Search ${seasonLabel(s)} instead</li>`)
       .join("");
-    list.innerHTML = `<li class="empty" role="option" aria-disabled="true" aria-selected="false"><strong>No team, city or event matches “${esc(
+    list.innerHTML = `<li class="empty" role="option" aria-disabled="true" aria-selected="false"><strong>No ${what} matches “${esc(
       query,
-    )}”</strong> in ${seasonLabel(state.season)}. Check the number, or try a team name or city.</li>${alt}`;
+    )}”</strong> in ${seasonLabel(state.season)}. ${types ? "" : "Check the number, or try a team name or city."}</li>${alt}`;
   };
   const choose = (r) => {
     if (!r) return;
